@@ -6,7 +6,7 @@ Each stage is a function returning
 Run `python scenarios.py` to check the clearances of every stage.
 """
 import numpy as np
-from obstacles import rectangle, polygons_intersect
+from obstacles import Polygon, rectangle, polygons_intersect
 
 R = 0.40   # radius of the disc around the car [m]
 
@@ -28,7 +28,36 @@ def stage2():
             "goal": (8, 0)}
 
 
-STAGES = {"stage1": stage1, "stage2": stage2}
+def stage3(seed=0, n_obstacles=6, r=R):
+    """Random convex obstacles. The same seed always gives the same room.
+
+    Each obstacle is k points on a circle (centre c, radius rho) in sorted angle order,
+    which is always a convex, counter-clockwise polygon lying inside that circle.
+    The checks below use only the circles.
+    """
+    rng = np.random.default_rng(seed)
+    start, goal = (0, 0, 0), (10, 0)
+    circles, obstacles = [], []          # circles: (centre, rho) of the obstacles placed so far
+    for i in range(n_obstacles):
+        for _ in range(1000):
+            c = rng.uniform([1.5, -3], [8.5, 3])
+            rho = rng.uniform(0.3, 0.7)
+            k = rng.integers(3, 7)       # 3, 4, 5 or 6 corners
+            angles = np.sort(rng.uniform(0, 2 * np.pi, k))
+            # gap between two circles = centre distance - both radii; must be > 2r
+            gaps_ok = all(np.linalg.norm(c - c2) - rho - rho2 > 2 * r for c2, rho2 in circles)
+            # distance from start / goal to the circle = centre distance - rho; must be >= r
+            ends_ok = all(np.linalg.norm(c - np.array(p)) - rho >= r for p in [start[:2], goal])
+            if gaps_ok and ends_ok:
+                break
+        else:
+            raise RuntimeError(f"could not place obstacle {i}, use fewer obstacles")
+        circles.append((c, rho))
+        obstacles.append(Polygon(c + rho * np.column_stack([np.cos(angles), np.sin(angles)])))
+    return {"name": f"stage3_seed{seed}", "obstacles": obstacles, "start": start, "goal": goal}
+
+
+STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3}
 
 
 # ---- clearance checks -------------------------------------------------------
@@ -75,4 +104,4 @@ def check(scenario, r=R):
 
 if __name__ == "__main__":
     for make in STAGES.values():
-        check(make())
+        check(make())          # stage3 with its default seed 0

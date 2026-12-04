@@ -3,3 +3,6 @@
 __pycache__/
 *.pyc
 gurobi.log
+
+# stage 3 worlds for other seeds: regenerate with python worlds/make_world.py stage3 <seed>
+worlds/stage3_seed[1-9]*.world
