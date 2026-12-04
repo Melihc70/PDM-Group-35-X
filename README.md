@@ -19,6 +19,7 @@ Generate a world (inside `pixi shell`, from the repo root):
 ```bash
 python worlds/make_world.py stage2           # -> worlds/stage2.world
 python worlds/make_world.py stage3 <seed>    # -> worlds/stage3_seed<seed>.world (random obstacles, seed default 0)
+python worlds/make_world.py stage4 <seed>    # -> worlds/stage4_seed<seed>.world (closed 10x10 m room, hidden target with detection radius)
 ```
 
 Open a world:
