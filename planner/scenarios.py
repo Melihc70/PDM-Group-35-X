@@ -31,7 +31,7 @@ def stage2():
 def stage3(seed=0, n_obstacles=6, r=R):
     """Random convex obstacles. The same seed always gives the same room.
 
-    Each obstacle is k points on a circle (centre c, radius rho) in sorted angle order,
+    Each obstacle is k points spread around a circle (centre c, radius rho) in sorted angle order,
     which is always a convex, counter-clockwise polygon lying inside that circle.
     The checks below use only the circles.
     """
@@ -43,7 +43,10 @@ def stage3(seed=0, n_obstacles=6, r=R):
             c = rng.uniform([1.5, -3], [8.5, 3])
             rho = rng.uniform(0.3, 0.7)
             k = rng.integers(3, 7)       # 3, 4, 5 or 6 corners
-            angles = np.sort(rng.uniform(0, 2 * np.pi, k))
+            # corners spread evenly around the circle (no slivers), each moved by a small random jitter
+            a0 = rng.uniform(0, 2 * np.pi)
+            jitter = rng.uniform(-0.3 * np.pi / k, 0.3 * np.pi / k, k)
+            angles = np.sort(a0 + 2 * np.pi * np.arange(k) / k + jitter)
             # gap between two circles = centre distance - both radii; must be > 2r
             gaps_ok = all(np.linalg.norm(c - c2) - rho - rho2 > 2 * r for c2, rho2 in circles)
             # distance from start / goal to the circle = centre distance - rho; must be >= r

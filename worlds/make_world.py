@@ -20,6 +20,9 @@ HEADER = """<?xml version="1.0"?>
 <sdf version="1.6">
   <world name="{name}">
 
+    <!-- No default Gazebo grid: only our floor is visible -->
+    <scene><grid>false</grid></scene>
+
     <!-- Orthographic camera straight above the middle of the scene: a true 2D top view,
          +x to the right, +y up. Gazebo fixes the orthographic zoom at 100 pixels per metre
          (the height does not change it); scroll to zoom. -->

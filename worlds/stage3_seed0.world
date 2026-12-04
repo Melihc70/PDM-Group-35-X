@@ -4,12 +4,15 @@
 <sdf version="1.6">
   <world name="stage3_seed0">
 
+    <!-- No default Gazebo grid: only our floor is visible -->
+    <scene><grid>false</grid></scene>
+
     <!-- Orthographic camera straight above the middle of the scene: a true 2D top view,
          +x to the right, +y up. Gazebo fixes the orthographic zoom at 100 pixels per metre
          (the height does not change it); scroll to zoom. -->
     <gui>
       <camera name="user_camera">
-        <pose>5 -0.52 10 0 1.5707 1.5707</pose>
+        <pose>5 0.24 10 0 1.5707 1.5707</pose>
         <projection_type>orthographic</projection_type>
       </camera>
     </gui>
@@ -17,18 +20,18 @@
     <!-- Directional light: lights the same from anywhere, so it sits just outside a floor corner
          (keeps its GUI marker off the scene) -->
     <light type="directional" name="sun">
-      <pose>-2 -4.78 10 0 0 0</pose>
+      <pose>-2 -4.75 10 0 0 0</pose>
       <direction>-0.5 0.1 -0.9</direction>
       <diffuse>0.8 0.8 0.8 1</diffuse>
     </light>
 
-    <!-- Floor: centred on the scene, 12 x 6.51 m -->
+    <!-- Floor: centred on the scene, 12 x 7.96 m -->
     <model name="ground">
       <static>true</static>
-      <pose>5 -0.52 0 0 0 0</pose>
+      <pose>5 0.24 0 0 0 0</pose>
       <link name="link">
-        <collision name="c"><geometry><plane><normal>0 0 1</normal><size>12 6.51</size></plane></geometry></collision>
-        <visual name="v"><geometry><plane><normal>0 0 1</normal><size>12 6.51</size></plane></geometry>
+        <collision name="c"><geometry><plane><normal>0 0 1</normal><size>12 7.96</size></plane></geometry></collision>
+        <visual name="v"><geometry><plane><normal>0 0 1</normal><size>12 7.96</size></plane></geometry>
           <material><ambient>0.8 0.8 0.8 1</ambient><diffuse>0.8 0.8 0.8 1</diffuse></material></visual>
       </link>
     </model>
@@ -43,68 +46,68 @@
       </link>
     </model>
 
-    <!-- Obstacle 0: corners (5.71074, -1.57776) (6.08122, -1.673) (6.22876, -1.54616) -->
+    <!-- Obstacle 0: corners (6.15193, -1.63183) (6.13282, -1.11709) (5.64239, -1.38702) -->
     <model name="obstacle_0">
       <static>true</static>
       <pose>0 0 0 0 0 0</pose>
       <link name="link">
-        <collision name="c"><geometry><polyline><point>5.71074 -1.57776</point><point>6.08122 -1.673</point><point>6.22876 -1.54616</point><height>0.5</height></polyline></geometry></collision>
-        <visual name="v"><geometry><polyline><point>5.71074 -1.57776</point><point>6.08122 -1.673</point><point>6.22876 -1.54616</point><height>0.5</height></polyline></geometry>
+        <collision name="c"><geometry><polyline><point>6.15193 -1.63183</point><point>6.13282 -1.11709</point><point>5.64239 -1.38702</point><height>0.5</height></polyline></geometry></collision>
+        <visual name="v"><geometry><polyline><point>6.15193 -1.63183</point><point>6.13282 -1.11709</point><point>5.64239 -1.38702</point><height>0.5</height></polyline></geometry>
           <material><ambient>0.9 0.3 0.3 1</ambient><diffuse>0.9 0.3 0.3 1</diffuse></material></visual>
       </link>
     </model>
 
-    <!-- Obstacle 1: corners (1.62132, 1.73028) (1.40767, 1.5508) (1.37733, 1.28256) -->
+    <!-- Obstacle 1: corners (5.9135, 2.76039) (5.15178, 3.21765) (5.0835, 2.02471) -->
     <model name="obstacle_1">
       <static>true</static>
       <pose>0 0 0 0 0 0</pose>
       <link name="link">
-        <collision name="c"><geometry><polyline><point>1.62132 1.73028</point><point>1.40767 1.5508</point><point>1.37733 1.28256</point><height>0.5</height></polyline></geometry></collision>
-        <visual name="v"><geometry><polyline><point>1.62132 1.73028</point><point>1.40767 1.5508</point><point>1.37733 1.28256</point><height>0.5</height></polyline></geometry>
+        <collision name="c"><geometry><polyline><point>5.9135 2.76039</point><point>5.15178 3.21765</point><point>5.0835 2.02471</point><height>0.5</height></polyline></geometry></collision>
+        <visual name="v"><geometry><polyline><point>5.9135 2.76039</point><point>5.15178 3.21765</point><point>5.0835 2.02471</point><height>0.5</height></polyline></geometry>
           <material><ambient>0.9 0.3 0.3 1</ambient><diffuse>0.9 0.3 0.3 1</diffuse></material></visual>
       </link>
     </model>
 
-    <!-- Obstacle 2: corners (1.27512, -1.87498) (1.2729, -2.63112) (1.35616, -2.70805) (1.47434, -2.77658) (2.26237, -2.32256) (2.2664, -2.26426) -->
+    <!-- Obstacle 2: corners (2.36312, 2.54316) (2.62785, 1.67261) (3.13494, 2.49931) -->
     <model name="obstacle_2">
       <static>true</static>
       <pose>0 0 0 0 0 0</pose>
       <link name="link">
-        <collision name="c"><geometry><polyline><point>1.27512 -1.87498</point><point>1.2729 -2.63112</point><point>1.35616 -2.70805</point><point>1.47434 -2.77658</point><point>2.26237 -2.32256</point><point>2.2664 -2.26426</point><height>0.5</height></polyline></geometry></collision>
-        <visual name="v"><geometry><polyline><point>1.27512 -1.87498</point><point>1.2729 -2.63112</point><point>1.35616 -2.70805</point><point>1.47434 -2.77658</point><point>2.26237 -2.32256</point><point>2.2664 -2.26426</point><height>0.5</height></polyline></geometry>
+        <collision name="c"><geometry><polyline><point>2.36312 2.54316</point><point>2.62785 1.67261</point><point>3.13494 2.49931</point><height>0.5</height></polyline></geometry></collision>
+        <visual name="v"><geometry><polyline><point>2.36312 2.54316</point><point>2.62785 1.67261</point><point>3.13494 2.49931</point><height>0.5</height></polyline></geometry>
           <material><ambient>0.9 0.3 0.3 1</ambient><diffuse>0.9 0.3 0.3 1</diffuse></material></visual>
       </link>
     </model>
 
-    <!-- Obstacle 3: corners (5.88487, 1.554) (5.59945, 1.17117) (5.60341, 1.05841) (5.97204, 0.682402) (6.4033, 0.839162) (6.47022, 0.947243) -->
+    <!-- Obstacle 3: corners (6.47392, 0.786423) (5.99865, 1.14467) (5.5775, 0.66812) (6.06262, 0.239991) -->
     <model name="obstacle_3">
       <static>true</static>
       <pose>0 0 0 0 0 0</pose>
       <link name="link">
-        <collision name="c"><geometry><polyline><point>5.88487 1.554</point><point>5.59945 1.17117</point><point>5.60341 1.05841</point><point>5.97204 0.682402</point><point>6.4033 0.839162</point><point>6.47022 0.947243</point><height>0.5</height></polyline></geometry></collision>
-        <visual name="v"><geometry><polyline><point>5.88487 1.554</point><point>5.59945 1.17117</point><point>5.60341 1.05841</point><point>5.97204 0.682402</point><point>6.4033 0.839162</point><point>6.47022 0.947243</point><height>0.5</height></polyline></geometry>
+        <collision name="c"><geometry><polyline><point>6.47392 0.786423</point><point>5.99865 1.14467</point><point>5.5775 0.66812</point><point>6.06262 0.239991</point><height>0.5</height></polyline></geometry></collision>
+        <visual name="v"><geometry><polyline><point>6.47392 0.786423</point><point>5.99865 1.14467</point><point>5.5775 0.66812</point><point>6.06262 0.239991</point><height>0.5</height></polyline></geometry>
           <material><ambient>0.9 0.3 0.3 1</ambient><diffuse>0.9 0.3 0.3 1</diffuse></material></visual>
       </link>
     </model>
 
-    <!-- Obstacle 4: corners (3.7796, 0.794166) (3.67145, 0.699098) (3.6489, 0.189749) -->
+    <!-- Obstacle 4: corners (4.00738, -1.64153) (3.63401, -2.17605) (3.92371, -2.69657) (4.41531, -2.74552) (4.80663, -2.26141) (4.61261, -1.74872) -->
     <model name="obstacle_4">
       <static>true</static>
       <pose>0 0 0 0 0 0</pose>
       <link name="link">
-        <collision name="c"><geometry><polyline><point>3.7796 0.794166</point><point>3.67145 0.699098</point><point>3.6489 0.189749</point><height>0.5</height></polyline></geometry></collision>
-        <visual name="v"><geometry><polyline><point>3.7796 0.794166</point><point>3.67145 0.699098</point><point>3.6489 0.189749</point><height>0.5</height></polyline></geometry>
+        <collision name="c"><geometry><polyline><point>4.00738 -1.64153</point><point>3.63401 -2.17605</point><point>3.92371 -2.69657</point><point>4.41531 -2.74552</point><point>4.80663 -2.26141</point><point>4.61261 -1.74872</point><height>0.5</height></polyline></geometry></collision>
+        <visual name="v"><geometry><polyline><point>4.00738 -1.64153</point><point>3.63401 -2.17605</point><point>3.92371 -2.69657</point><point>4.41531 -2.74552</point><point>4.80663 -2.26141</point><point>4.61261 -1.74872</point><height>0.5</height></polyline></geometry>
           <material><ambient>0.9 0.3 0.3 1</ambient><diffuse>0.9 0.3 0.3 1</diffuse></material></visual>
       </link>
     </model>
 
-    <!-- Obstacle 5: corners (7.76858, -1.089) (7.8588, -2.17147) (8.0045, -2.11393) -->
+    <!-- Obstacle 5: corners (7.53952, -0.238293) (8.21389, -0.838593) (8.74474, -0.273732) (8.08582, 0.360683) -->
     <model name="obstacle_5">
       <static>true</static>
       <pose>0 0 0 0 0 0</pose>
       <link name="link">
-        <collision name="c"><geometry><polyline><point>7.76858 -1.089</point><point>7.8588 -2.17147</point><point>8.0045 -2.11393</point><height>0.5</height></polyline></geometry></collision>
-        <visual name="v"><geometry><polyline><point>7.76858 -1.089</point><point>7.8588 -2.17147</point><point>8.0045 -2.11393</point><height>0.5</height></polyline></geometry>
+        <collision name="c"><geometry><polyline><point>7.53952 -0.238293</point><point>8.21389 -0.838593</point><point>8.74474 -0.273732</point><point>8.08582 0.360683</point><height>0.5</height></polyline></geometry></collision>
+        <visual name="v"><geometry><polyline><point>7.53952 -0.238293</point><point>8.21389 -0.838593</point><point>8.74474 -0.273732</point><point>8.08582 0.360683</point><height>0.5</height></polyline></geometry>
           <material><ambient>0.9 0.3 0.3 1</ambient><diffuse>0.9 0.3 0.3 1</diffuse></material></visual>
       </link>
     </model>
