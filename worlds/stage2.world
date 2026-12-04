@@ -84,7 +84,10 @@
           <mass>1.0</mass>
           <inertia><ixx>0.01</ixx><iyy>0.02</iyy><izz>0.03</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
         </inertial>
-        <collision name="c"><pose>0.15 0 0 0 0 0</pose><geometry><box><size>0.45 0.25 0.2</size></box></geometry></collision>
+        <!-- No ground friction (mu = 0): planar_move sets the velocity only at update_rate, and friction
+             would brake the car in between (radius 1.24 m instead of the model's 0.82 m) -->
+        <collision name="c"><pose>0.15 0 0 0 0 0</pose><geometry><box><size>0.45 0.25 0.2</size></box></geometry>
+          <surface><friction><ode><mu>0</mu><mu2>0</mu2></ode></friction></surface></collision>
         <visual name="v"><pose>0.15 0 0 0 0 0</pose><geometry><box><size>0.45 0.25 0.2</size></box></geometry>
           <material><ambient>0.2 0.4 0.9 1</ambient><diffuse>0.2 0.4 0.9 1</diffuse></material></visual>
         <!-- Heading: yellow strip on top of the front end, visual only -->
