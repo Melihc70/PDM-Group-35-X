@@ -2,6 +2,7 @@
 
 Usage:  python worlds/make_world.py stage2         ->  writes worlds/stage2.world
         python worlds/make_world.py stage3 <seed>  ->  writes worlds/stage3_seed<seed>.world (seed default 0)
+        python worlds/make_world.py stage4 <seed>  ->  writes worlds/stage4_seed<seed>.world (seed default 0)
 """
 import os
 import sys
@@ -78,6 +79,34 @@ OBSTACLE = """
     </model>
 """
 
+# Stage 4 only: walls just outside the room and the detection radius around the target
+WALL = """
+    <model name="wall_{name}">
+      <static>true</static>
+      <pose>{x:g} {y:g} 0.25 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>{w:g} {h:g} 0.5</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>{w:g} {h:g} 0.5</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+    </model>
+"""
+
+DETECT = """
+    <!-- Detection radius around the target: half-transparent disc, visual only, just below the target disc -->
+    <model name="detect_radius">
+      <static>true</static>
+      <pose>{x:g} {y:g} 0.0025 0 0 0</pose>
+      <link name="link">
+        <visual name="v"><geometry><cylinder><radius>{r:g}</radius><length>0.005</length></cylinder></geometry>
+          <transparency>0.5</transparency>
+          <material><ambient>0.6 1 0.6 1</ambient><diffuse>0.6 1 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+"""
+
+WALL_THICKNESS = 0.1  # [m]
+
 CAR = """
     <!-- The car: 0.45 x 0.25 m, moves only in the plane -->
     <model name="car">
@@ -121,19 +150,33 @@ def polyline(poly):
 
 
 def make_world(scenario, command):
-    # bounding box of everything that must be visible: floor and camera are centred on it
-    xs = [scenario["start"][0], scenario["goal"][0]]
-    ys = [scenario["start"][1], scenario["goal"][1]]
-    for poly in scenario["obstacles"]:
-        xs += list(poly.vertices[:, 0])
-        ys += list(poly.vertices[:, 1])
+    if "room" in scenario:
+        # closed room: the floor is exactly the room
+        xmin, xmax, ymin, ymax = scenario["room"]
+        xs, ys, margin = [xmin, xmax], [ymin, ymax], 0.0
+    else:
+        # bounding box of everything that must be visible: floor and camera are centred on it
+        xs = [scenario["start"][0], scenario["goal"][0]]
+        ys = [scenario["start"][1], scenario["goal"][1]]
+        for poly in scenario["obstacles"]:
+            xs += list(poly.vertices[:, 0])
+            ys += list(poly.vertices[:, 1])
+        margin = FLOOR_MARGIN
     text = HEADER.format(name=scenario["name"], command=command,
                          mid_x=round((max(xs) + min(xs)) / 2, 2),
                          mid_y=round((max(ys) + min(ys)) / 2, 2),
-                         floor_w=round(max(xs) - min(xs) + 2 * FLOOR_MARGIN, 2),
-                         floor_h=round(max(ys) - min(ys) + 2 * FLOOR_MARGIN, 2),
+                         floor_w=round(max(xs) - min(xs) + 2 * margin, 2),
+                         floor_h=round(max(ys) - min(ys) + 2 * margin, 2),
                          goal_x=scenario["goal"][0], goal_y=scenario["goal"][1], goal_r=GOAL_RADIUS,
-                         sun_x=round(min(xs) - FLOOR_MARGIN - 1, 2), sun_y=round(min(ys) - FLOOR_MARGIN - 1, 2))
+                         sun_x=round(min(xs) - margin - 1, 2), sun_y=round(min(ys) - margin - 1, 2))
+    if "room" in scenario:
+        t = WALL_THICKNESS
+        text += "\n    <!-- Walls just outside the room -->"
+        text += WALL.format(name="left", x=xmin - t / 2, y=(ymin + ymax) / 2, w=t, h=ymax - ymin + 2 * t)
+        text += WALL.format(name="right", x=xmax + t / 2, y=(ymin + ymax) / 2, w=t, h=ymax - ymin + 2 * t)
+        text += WALL.format(name="bottom", x=(xmin + xmax) / 2, y=ymin - t / 2, w=xmax - xmin, h=t)
+        text += WALL.format(name="top", x=(xmin + xmax) / 2, y=ymax + t / 2, w=xmax - xmin, h=t)
+        text += DETECT.format(x=scenario["target"][0], y=scenario["target"][1], r=scenario["detect_radius"])
     for i, poly in enumerate(scenario["obstacles"]):
         corners = " ".join(f"({x:g}, {y:g})" for x, y in poly.vertices)
         text += OBSTACLE.format(i=i, corners=corners, geometry=polyline(poly))
@@ -144,10 +187,10 @@ def make_world(scenario, command):
 
 if __name__ == "__main__":
     name = sys.argv[1]
-    if name == "stage3":
+    if name in ("stage3", "stage4"):
         seed = int(sys.argv[2]) if len(sys.argv) > 2 else 0
         scenario = STAGES[name](seed)
-        command = f"stage3 {seed}"
+        command = f"{name} {seed}"
     else:
         scenario = STAGES[name]()
         command = name
