@@ -11,7 +11,8 @@ Repository for all code and miscellaneous files created for the MSc Robotics Pla
 
 <h2>Worlds</h2>
 
-Obstacles, start and goal of every stage are defined only in `planner/scenarios.py`; the MPC and Gazebo both read them from there.
+Obstacles, start and goal of every stage are defined only in `planner/scenarios.py`. The Gazebo worlds are generated from it, and the planner will read the
+same scenarios (not connected yet).
 The `.world` files in `worlds/` are generated from it: **never edit a `.world` file by hand**, change `scenarios.py` and regenerate.
 
 Generate a world (inside `pixi shell`, from the repo root):
