@@ -3,7 +3,7 @@
 <h2>Student names and numbers</h2>
 Ruben Gauthier-Lafaye: 6051138 <br>
 Melihcan Balasar: 5522889 <br>
-Twan Kok: XXXXXXXX <br>
+Twan Kok: 5341612 <br>
 Christiaan Peppelman: XXXXXXX
 
 <h2>Description</h2>
