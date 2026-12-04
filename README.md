@@ -9,6 +9,26 @@ Christiaan Peppelman: XXXXXXX
 <h2>Description</h2>
 Repository for all code and miscellaneous files created for the MSc Robotics Planning &amp; Decision-making project by Group 35.
 
+<h2>Worlds</h2>
+
+Obstacles, start and goal of every stage are defined only in `planner/scenarios.py`; the MPC and Gazebo both read them from there.
+The `.world` files in `worlds/` are generated from it: **never edit a `.world` file by hand**, change `scenarios.py` and regenerate.
+
+Generate a world (inside `pixi shell`, from the repo root):
+```bash
+python worlds/make_world.py stage2           # -> worlds/stage2.world
+python worlds/make_world.py stage3 <seed>    # -> worlds/stage3_seed<seed>.world (random obstacles, seed default 0)
+```
+
+Open a world:
+```bash
+gazebo worlds/<name>.world                                                  # just to look at it
+ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/<name>.world     # when the car must be driven by a ROS node
+```
+
+The view is top-down (orthographic) with +x to the right and +y up. Red: obstacles, blue: the car
+(yellow strip = front), green disc: the goal.
+
 <h2>Copied resources</h2>
 [Placeholder text]
 
