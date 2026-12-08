@@ -3,7 +3,8 @@
 Every DT seconds:  read the car state from /car/odom  ->  MPC decides (v, delta)
                    ->  send (v, omega) on /car/cmd_vel
 The room (start, goal, obstacles) comes from scenarios.py, the same file the Gazebo world is generated from.
-ROS parameters: scenario (default "stage1"), seed (default 0, only used for stage3 / stage4).
+ROS parameters: scenario (default "stage1"), seed (default 0, only used for stage3 / stage4),
+                compensate_delay (default true, see on_timer).
 Metrics: completion time, uptime, computation time, closest distance to an obstacle,
 age of the state the MPC works from. The driven path is saved to ~/pdm_runs/<scenario>_gazebo.csv.
 """
@@ -15,7 +16,7 @@ import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import Twist
-from model import L, DT
+from model import step, L, DT
 from mpc import initial_guess, solve_mpc, shift
 from scenarios import STAGES, R, R_D, GOAL_TOL, point_polygon_distance
 
@@ -31,6 +32,7 @@ class Controller(Node):
         # ---- room from scenarios.py ----
         name = self.declare_parameter('scenario', 'stage1').value
         seed = self.declare_parameter('seed', 0).value
+        self.compensate = self.declare_parameter('compensate_delay', True).value
         if name in ('stage1', 'stage2'):
             scenario = STAGES[name]()
         else:
@@ -38,11 +40,12 @@ class Controller(Node):
         self.goal = np.array(scenario['goal'], dtype=float)
         self.obstacles = scenario['obstacles']
         self.get_logger().info(f"scenario {scenario['name']}: goal {scenario['goal']}, "
-                               f"{len(self.obstacles)} obstacle(s)")
+                               f"{len(self.obstacles)} obstacle(s), delay compensation {self.compensate}")
 
         self.state = None                                                 # (x, y, theta), unknown until the first message
         self.x_bar = None                                                 # guess trajectory (warm start)
         self.u_bar = None
+        self.u_sent = np.zeros(2)                                         # last command sent (v, delta)
         # LISTEN: call on_odom for every new state. Queue depth 1 = keep only the newest message:
         # when a solve takes longer than DT, odom messages pile up and the MPC would start from an old state.
         self.create_subscription(Odometry, '/car/odom', self.on_odom, 1)
@@ -85,6 +88,7 @@ class Controller(Node):
         cmd.linear.x = float(v)
         cmd.angular.z = float(v / L * math.tan(delta))      # omega = theta_dot from the bicycle model
         self.cmd_pub.publish(cmd)
+        self.u_sent = np.array([v, delta], dtype=float)
 
     def update_uptime(self, x, y):
         r = int(R_D / CELL)
@@ -141,12 +145,25 @@ class Controller(Node):
             self.done = True
             return
 
-        if self.x_bar is None:
-            self.x_bar, self.u_bar = initial_guess(x0)
-
         self.ages.append(self.now() - self.stamp)        # how old is the state the MPC starts from?
+
+        # Computation delay compensation (not on the slides; source: Findeisen & Allgoewer,
+        # "Computational delay in nonlinear model predictive control", IFAC ADCHEM 2004, check before citing).
+        # The old command keeps driving the car while the MPC solves, so the measured x0 is already in the past
+        # when the new command arrives. Predict where the car will be then, with the model and the old command:
+        #   delay = state age + expected solve time (= last solve time; DT/2 at the first tick), clipped to [0, DT]
+        # x0 itself is still used for the goal check, the clearance and the CSV.
+        x_plan = x0
+        if self.compensate:
+            expected_solve = self.solve_times[-1] if self.solve_times else DT / 2
+            delay = float(np.clip(self.ages[-1] + expected_solve, 0.0, DT))
+            x_plan = step(x0, self.u_sent, dt=delay)
+
+        if self.x_bar is None:
+            self.x_bar, self.u_bar = initial_guess(x_plan)
+
         t0 = time.perf_counter()
-        u_opt, x_opt = solve_mpc(x0, self.goal, self.x_bar, self.u_bar, self.obstacles)
+        u_opt, x_opt = solve_mpc(x_plan, self.goal, self.x_bar, self.u_bar, self.obstacles)
         self.solve_times.append(time.perf_counter() - t0)
         self.compute_total += self.solve_times[-1]
         self.n_solves += 1
