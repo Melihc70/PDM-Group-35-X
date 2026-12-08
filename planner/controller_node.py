@@ -24,6 +24,12 @@ from scenarios import STAGES, R, R_D, GOAL_TOL, point_polygon_distance
 # Placeholder metric until the team decides the explored-space grid.
 CELL = 0.5             # grid resolution [m]
 
+# Stall detection: the one-side obstacle method can get stuck next to a box corner (plan: stand still now,
+# drive next step, forever); experiments must count that as a failure instead of hanging.
+STALL_TIME = 2.0       # look back this long ... [s]
+STALL_DIST = 0.05      # ... if P stayed this close to where it is now, the run is STALLED [m]
+STALL_TICKS = round(STALL_TIME / DT)    # = 20 control steps
+
 
 class Controller(Node):
     def __init__(self):
@@ -64,6 +70,7 @@ class Controller(Node):
         self.last_sign = 0           # sign of the last non-zero v sent (+1 forward, -1 reverse)
         self.direction_changes = 0   # how often v changed sign (forward <-> reverse)
         self.skipped = 0             # timer ticks skipped because no new state had arrived
+        self.recent = []             # positions P of the last STALL_TICKS logged ticks (stall detection)
         self.done = False
 
         # ---- driven path, one row per tick, saved outside the repo ----
@@ -114,6 +121,13 @@ class Controller(Node):
         t = self.now() - self.t_start                    # CSV: time since A, measured state, input sent
         self.csv.write(f'{t:.3f},{x0[0]:.4f},{x0[1]:.4f},{x0[2]:.4f},{v:.4f},{delta:.4f}\n')
         self.csv.flush()                                 # keep the file complete even after Ctrl+C
+        self.recent = (self.recent + [x0[:2].copy()])[-STALL_TICKS:]
+
+    def stalled(self, x0):
+        """True if P stayed within STALL_DIST of its current position during the last STALL_TICKS ticks."""
+        if len(self.recent) < STALL_TICKS:
+            return False                                 # not enough history yet
+        return max(np.linalg.norm(p - x0[:2]) for p in self.recent) < STALL_DIST
 
     def update_uptime(self, x, y):
         r = int(R_D / CELL)
@@ -125,13 +139,15 @@ class Controller(Node):
             self.uptime_steps += 1
             self.visited |= new
 
-    def report(self):
+    def report(self, result):
+        """result: 'REACHED' or 'STALLED'."""
         t_complete = self.now() - self.t_start
         uptime = self.uptime_steps * DT
         total, n = sum(self.solve_times), len(self.solve_times)
         safe = 'OK' if self.d_min >= R else f'COLLISION RISK, < R = {R} m'
         self.get_logger().info(
             '\n===== RUN RESULT =====\n'
+            f'result: {result}\n'
             f'completion time (A -> B): {t_complete:6.2f} s\n'
             f'uptime                  : {uptime:6.2f} s  ({uptime / t_complete:.0%} of completion time)\n'
             f'cumulative computation  : {total:6.3f} s over {n} solves (mean {1e3 * total / max(n, 1):.1f} ms)\n'
@@ -161,7 +177,15 @@ class Controller(Node):
         if np.linalg.norm(x0[:2] - self.goal) <= GOAL_TOL:   # reached B
             self.send(0.0, 0.0)
             self.log_tick(x0, 0.0, 0.0)
-            self.report()
+            self.report('REACHED')
+            self.done = True
+            return
+
+        if self.stalled(x0):                             # not at B and has not moved for STALL_TIME
+            self.send(0.0, 0.0)
+            self.log_tick(x0, 0.0, 0.0)
+            self.get_logger().warn(f'STALLED: P moved less than {STALL_DIST} m in the last {STALL_TIME} s, stopping')
+            self.report('STALLED')
             self.done = True
             return
 
