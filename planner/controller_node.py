@@ -1,124 +1,132 @@
-"""Connects our code to Gazebo, and logs per-run metrics.
+"""Connects our code to Gazebo, and logs per-run metrics (completion time, uptime, computation time).
 
-Every DT seconds:  read the car state from /car/odom  ->  MPC decides (v, delta)
-                   ->  send (v, omega) on /car/cmd_vel
-The room (start, goal, obstacles) comes from scenarios.py, the same file the Gazebo world is generated from.
-ROS parameters: scenario (default "stage1"), seed (default 0, only used for stage3 / stage4),
-                compensate_delay (default true, see predict_state).
-Metrics: completion time, uptime, computation time, closest distance to an obstacle,
-age of the state the MPC works from. The driven path is saved to ~/pdm_runs/<scenario>_gazebo.csv.
+Two modes (ROS parameter `mode`):
+  target      : MPC straight to the target GOAL (as before, now with obstacle avoidance).
+  random_walk : MPC to random waypoints until the target is within SWITCH_DIST and in line of sight,
+                then MPC to the target (see random_walk.py).
+
+LISTEN: /car/odom  (nav_msgs/Odometry)                -> car state
+        /obstacles (visualization_msgs/MarkerArray)   -> obstacles (same format as goals.py / obstacle_publisher.py)
+TALK  : /car/cmd_vel (geometry_msgs/Twist)            -> (v, omega)
+
+Usage:
+    python3 obstacle_publisher.py --config world.json                                  # obstacles on /obstacles
+    python3 controller_node.py --ros-args -p world:=world.json                         # MPC to the target
+    python3 controller_node.py --ros-args -p world:=world.json -p mode:=random_walk    # random walk first
+Optional: -p goal_x:=4.0 -p goal_y:=3.0 -p switch_dist:=3.0 -p margin:=0.1 -p seed:=1 -p use_sim_time:=true
+(write floats with a dot: ROS refuses -p goal_x:=4 for a float parameter)
+The world json gives the walls (bounds) and the robot size, and its obstacles are used until the
+first /obstacles message arrives. Without a world json, obstacles only come from /obstacles and there are no walls.
 """
+import json
 import math
-import os
 import time
 import numpy as np
 import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import Twist
-from model import step, L, DT
-from mpc import initial_guess, solve_mpc, shift
-from scenarios import STAGES, R, R_D, GOAL_TOL, point_polygon_distance
+from visualization_msgs.msg import MarkerArray
+from model import L, DT, V_MAX
+from mpc import initial_guess, solve_mpc, shift, convex_obstacles
+from goals import markers_to_obstacles, robot_radius, clearance
+from random_walk import RandomWalk
 
-# Uptime: a step is "uptime" if the car's detection disc (radius R_D) covers at least one new grid cell.
-# Placeholder metric until the team decides the explored-space grid.
-CELL = 0.5             # grid resolution [m]
+GOAL = np.array([5.0, 0.0])     # target B (CHANGE with -p goal_x:=... -p goal_y:=...)
+GOAL_TOL = 0.2
+
+# Collision avoidance: the car is a circle around its rectangle (as in goals.py), plus a margin
+# for the linearisation error, the straight lines between MPC steps, and odometry noise.
+ROBOT_SIZE = [0.5, 0.3]         # [length, width] [m], overwritten by robot_size from the world json
+MARGIN = 0.1                    # [m]
+STALL_V = 0.05                  # guess with all |v| below this [m/s] counts as standing still (see on_timer)
+SWITCH_DIST = 3.0               # random walk -> target when the target is this close and in line of sight [m]
+
+# Uptime stand-in: a step is "uptime" if the car's sensing disc covers at least one new grid cell.
+CELL = 0.5             # grid resolution [m]            (CHANGE to your map resolution)
+SENSE_RADIUS = 2.0     # sensor range [m]               (CHANGE to your sensor range)
 
 
 class Controller(Node):
     def __init__(self):
         super().__init__('controller')
+        self.mode = self.declare_parameter('mode', 'target').value               # 'target' or 'random_walk'
+        world = self.declare_parameter('world', '').value                        # json with bounds, robot_size, obstacles
+        self.goal = np.array([self.declare_parameter('goal_x', float(GOAL[0])).value,
+                              self.declare_parameter('goal_y', float(GOAL[1])).value])
+        switch_dist = self.declare_parameter('switch_dist', SWITCH_DIST).value
+        seed = self.declare_parameter('seed', -1).value                          # -1 = different walk every run
+        margin = self.declare_parameter('margin', MARGIN).value                  # safety margin [m]
+        if self.mode not in ('target', 'random_walk'):
+            raise ValueError(f"mode must be 'target' or 'random_walk', not '{self.mode}'")
+        cfg = {'bounds': None, 'robot_size': ROBOT_SIZE, 'obstacles': None}
+        if world:
+            with open(world) as f:
+                cfg.update(json.load(f))
+        self.bounds = cfg['bounds']
+        if self.mode == 'random_walk' and self.bounds is None:
+            raise ValueError('random_walk needs -p world:=<json> with "bounds" (the walls), '
+                             'otherwise the random waypoints are not limited to the world')
+        self.robot_r = robot_radius(*cfg['robot_size'])                         # circle around the car
+        self.r_safe = self.robot_r + margin
+        self.obstacles = None                                                    # raw obstacles (for metrics)
+        self.convex = None                                                       # what the MPC avoids
+        if cfg['obstacles'] is not None:
+            self.set_obstacles(cfg['obstacles'])
 
-        # ---- room from scenarios.py ----
-        name = self.declare_parameter('scenario', 'stage1').value
-        seed = self.declare_parameter('seed', 0).value
-        self.compensate = self.declare_parameter('compensate_delay', True).value
-        if name in ('stage1', 'stage2'):
-            scenario = STAGES[name]()
-        else:
-            scenario = STAGES[name](seed=seed)                    # stage3 / stage4: random room from the seed
-        self.goal = np.array(scenario['goal'], dtype=float)
-        self.obstacles = scenario['obstacles']
-        self.get_logger().info(f"scenario {scenario['name']}: goal {scenario['goal']}, "
-                               f"{len(self.obstacles)} obstacle(s), delay compensation {self.compensate}")
+        self.walk = None
+        if self.mode == 'random_walk':
+            self.walk = RandomWalk(self.goal, self.convex or [], self.bounds, self.r_safe, switch_dist,
+                                   seed=None if seed < 0 else seed)
 
-        self.state = None                                                 # (x, y, theta), unknown until the first message
-        self.stamp = None                                                 # when Gazebo measured that state (sim time) [s]
-        self.x_bar = None                                                 # guess trajectory (warm start)
+        self.state = None
+        self.x_bar = None
         self.u_bar = None
-        self.u_sent = np.zeros(2)                                         # last command sent (v, delta)
-        # LISTEN: call on_odom for every new state. Queue depth 1 = keep only the newest message:
-        # when a solve takes longer than DT, odom messages pile up and the MPC would start from an old state.
-        self.create_subscription(Odometry, '/car/odom', self.on_odom, 1)
-        self.cmd_pub = self.create_publisher(Twist, '/car/cmd_vel', 10)   # TALK: channel to send commands on
-        self.create_timer(DT, self.on_timer)                              # call on_timer every DT = 0.1 s
+        self.create_subscription(Odometry, '/car/odom', self.on_odom, 10)
+        self.create_subscription(MarkerArray, '/obstacles', self.on_obstacles, 10)
+        self.cmd_pub = self.create_publisher(Twist, '/car/cmd_vel', 10)
+        self.create_timer(DT, self.on_timer)
 
         # ---- metrics ----
         self.t_start = None          # time at A (first control step)
-        self.ages = []               # per solve: age of the state = now - odom stamp [s]
-        self.solve_times = []        # per solve: solve_mpc time [s]
+        self.compute_total = 0.0     # cumulative solve_mpc time [s]
+        self.n_solves = 0
+        self.n_failed = 0            # solves that returned no solution
         self.visited = set()         # grid cells already explored
         self.uptime_steps = 0        # control steps that explored new space
-        self.d_min = math.inf        # closest distance from P to any obstacle so far [m]
-        self.last_sign = 0           # sign of the last non-zero v sent (+1 forward, -1 reverse)
-        self.direction_changes = 0   # how often v changed sign (forward <-> reverse)
+        self.min_clear = math.inf    # closest the car circle came to an obstacle or wall [m] (< 0 = collision)
         self.done = False
-
-        # ---- driven path, one row per tick, saved outside the repo ----
-        folder = os.path.expanduser('~/pdm_runs')
-        os.makedirs(folder, exist_ok=True)
-        self.csv = open(os.path.join(folder, f"{scenario['name']}_gazebo.csv"), 'w')
-        self.csv.write('t,x,y,theta,v,delta\n')
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9    # sim time if use_sim_time:=true
 
     def on_odom(self, msg):
-        """Store the latest state. Heading: quaternion -> angle theta."""
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation
         theta = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y ** 2 + q.z ** 2))
         self.state = (p.x, p.y, theta)
-        self.stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+
+    def on_obstacles(self, msg):
+        self.set_obstacles(markers_to_obstacles(msg))
+
+    def set_obstacles(self, obstacles):
+        self.obstacles = obstacles
+        self.convex = convex_obstacles(obstacles)
+        if getattr(self, 'walk', None) is not None:
+            self.walk.set_obstacles(self.convex)
 
     def send(self, v, delta):
         cmd = Twist()
         cmd.linear.x = float(v)
-        cmd.angular.z = float(v / L * math.tan(delta))      # omega = theta_dot from the bicycle model
+        cmd.angular.z = float(v / L * math.tan(delta))
         self.cmd_pub.publish(cmd)
-        self.u_sent = np.array([v, delta], dtype=float)
-
-    def predict_state(self, x0, age):
-        """Computation delay compensation (not on the slides; source: Findeisen & Allgoewer,
-        "Computational delay in nonlinear model predictive control", IFAC ADCHEM 2004, check before citing).
-        The old command keeps driving the car while the MPC solves, so the measured x0 is already in the past
-        when the new command arrives. Predict where the car will be then, with the model and the old command:
-          delay = state age + expected solve time (= last solve time; DT/2 at the first tick), clipped to [0, DT]
-        x0 itself is still used for the goal check, the clearance and the CSV."""
-        expected_solve = self.solve_times[-1] if self.solve_times else DT / 2
-        delay = float(np.clip(age + expected_solve, 0.0, DT))
-        return step(x0, self.u_sent, dt=delay)
-
-    def log_tick(self, x0, v, delta):
-        """Metrics for one tick: clearance, direction change, uptime, CSV row."""
-        for poly in self.obstacles:                      # collision check: closest distance, must stay >= R
-            self.d_min = min(self.d_min, point_polygon_distance(x0[:2], poly))
-        sign = int(np.sign(round(v, 3)))                 # round: ignore v of about 0
-        if sign != 0:
-            if self.last_sign != 0 and sign != self.last_sign:
-                self.direction_changes += 1
-            self.last_sign = sign
-        self.update_uptime(x0[0], x0[1])
-        t = self.now() - self.t_start                    # CSV: time since A, measured state, input sent
-        self.csv.write(f'{t:.3f},{x0[0]:.4f},{x0[1]:.4f},{x0[2]:.4f},{v:.4f},{delta:.4f}\n')
-        self.csv.flush()                                 # keep the file complete even after Ctrl+C
 
     def update_uptime(self, x, y):
-        r = int(R_D / CELL)
+        r = int(SENSE_RADIUS / CELL)
         ix, iy = int(x // CELL), int(y // CELL)
         new = {(ix + i, iy + j)
                for i in range(-r, r + 1) for j in range(-r, r + 1)
-               if math.hypot(i, j) * CELL <= R_D} - self.visited
+               if math.hypot(i, j) * CELL <= SENSE_RADIUS} - self.visited
         if new:
             self.uptime_steps += 1
             self.visited |= new
@@ -126,62 +134,94 @@ class Controller(Node):
     def report(self):
         t_complete = self.now() - self.t_start
         uptime = self.uptime_steps * DT
-        total, n = sum(self.solve_times), len(self.solve_times)
-        safe = 'OK' if self.d_min >= R else f'COLLISION RISK, < R = {R} m'
-        self.get_logger().info(
-            '\n===== RUN RESULT =====\n'
-            f'completion time (A -> B): {t_complete:6.2f} s\n'
-            f'uptime                  : {uptime:6.2f} s  ({uptime / t_complete:.0%} of completion time)\n'
-            f'cumulative computation  : {total:6.3f} s over {n} solves (mean {1e3 * total / max(n, 1):.1f} ms)\n'
-            f'closest distance to an obstacle: {self.d_min:.3f} m ({safe})\n'
-            f'direction changes       : {self.direction_changes} (v changed sign {self.direction_changes} times)\n'
-            f'state age               : mean {1e3 * np.mean(self.ages):.0f} ms, max {1e3 * np.max(self.ages):.0f} ms\n'
-            f'solve time              : mean {1e3 * np.mean(self.solve_times):.0f} ms, '
-            f'max {1e3 * np.max(self.solve_times):.0f} ms, '
-            f'{sum(t > DT for t in self.solve_times)} of {n} ticks longer than DT\n'
-            '======================')
+        share = f'{uptime / t_complete:.0%}' if t_complete > 0 else 'n/a'
+        lines = ('\n===== RUN RESULT =====\n'
+                 f'mode                    : {self.mode}\n'
+                 f'completion time (A -> B): {t_complete:6.2f} s\n'
+                 f'uptime                  : {uptime:6.2f} s  ({share} of completion time)\n'
+                 f'cumulative computation  : {self.compute_total:6.3f} s over {self.n_solves} solves '
+                 f'(mean {1e3 * self.compute_total / max(self.n_solves, 1):.1f} ms), {self.n_failed} failed\n'
+                 f'min clearance           : {self.min_clear:6.3f} m  (car circle to obstacles/walls, < 0 = collision)\n')
+        if self.walk is not None:
+            t_switch = 'never' if self.walk.t_switch is None else f'{self.walk.t_switch - self.t_start:6.2f} s'
+            lines += (f'switch to target at     : {t_switch}  ({self.walk.n_fallbacks} times back to the random walk)\n'
+                      f'random waypoints        : {self.walk.n_waypoints} ({self.walk.n_timeouts} given up)\n')
+        self.get_logger().info(lines + '======================')
 
     def on_timer(self):
-        """One control step: read state -> goal check -> delay compensation -> solve -> send -> log."""
         if self.state is None or self.done:
-            return                                       # no state from Gazebo yet, or finished
-        x0 = np.array(self.state)
+            return
+        if self.mode == 'random_walk' and self.obstacles is None:
+            self.get_logger().warn('random walk: no obstacles yet (world json or /obstacles), waiting',
+                                   throttle_duration_sec=2.0)
+            return
+        x, y, theta = self.state
+        x0 = np.array([x, y, theta])
+
         if self.t_start is None:                         # first step = the car is at A
             self.t_start = self.now()
 
-        if np.linalg.norm(x0[:2] - self.goal) <= GOAL_TOL:   # reached B
+        if self.obstacles is not None:                   # safety metric, on the real (not convex) obstacles
+            self.min_clear = min(self.min_clear, clearance(x0[:2], self.obstacles, self.bounds or
+                                                           [-math.inf, math.inf, -math.inf, math.inf])[0] - self.robot_r)
+
+        if np.linalg.norm(x0[:2] - self.goal) < GOAL_TOL:     # reached B
             self.send(0.0, 0.0)
-            self.log_tick(x0, 0.0, 0.0)
             self.report()
             self.done = True
             return
 
-        age = self.now() - self.stamp                    # how old is the state the MPC starts from?
-        self.ages.append(age)
-        x_plan = self.predict_state(x0, age) if self.compensate else x0
-        if self.x_bar is None:
-            self.x_bar, self.u_bar = initial_guess(x_plan)
+        goal = self.goal
+        if self.walk is not None:
+            mode_before = self.walk.mode
+            goal = self.walk.goal(x0, self.now())
+            if self.walk.mode != mode_before and self.walk.mode == 'to_target':
+                self.get_logger().info(f'target in sight at {np.linalg.norm(x0[:2] - self.goal):.2f} m: '
+                                       'switching from random walk to the target')
+            elif self.walk.mode != mode_before:
+                self.get_logger().warn('stuck on the way to the target: back to the random walk')
+
+        if self.x_bar is None or np.all(np.abs(self.u_bar[0]) < STALL_V):
+            # No guess, or a standing-still guess. Linearised at v = 0 the steering has no effect on the
+            # heading (d theta = v/L tan(delta) dt), so the MPC can only plan straight lines and stays
+            # stuck if the goal is to the side. Start again from a moving guess: forward if the goal is
+            # in front of the car, reversing if it is behind.
+            ahead = (goal - x0[:2]) @ np.array([math.cos(theta), math.sin(theta)]) >= 0
+            self.x_bar, self.u_bar = initial_guess(x0, (1 if ahead else -1) * V_MAX / 2)
+        # odom gives theta in [-pi, pi], the guess is continuous: move the guess by whole turns so it
+        # starts at the same angle as the car, otherwise a wrap from +pi to -pi looks like a 360 deg error
+        self.x_bar[2] += 2 * math.pi * round((theta - self.x_bar[2, 0]) / (2 * math.pi))
 
         t0 = time.perf_counter()
-        u_opt, x_opt = solve_mpc(x_plan, self.goal, self.x_bar, self.u_bar, self.obstacles)
-        self.solve_times.append(time.perf_counter() - t0)
+        u_opt, x_opt = solve_mpc(x0, goal, self.x_bar, self.u_bar,
+                                 self.convex or [], self.bounds, self.r_safe)
+        self.compute_total += time.perf_counter() - t0
+        self.n_solves += 1
 
         if u_opt is None:
+            self.n_failed += 1
             self.get_logger().warn('MPC failed, stopping and resetting the guess')
             self.send(0.0, 0.0)
-            self.log_tick(x0, 0.0, 0.0)
             self.x_bar = None
             return
 
-        v, delta = u_opt[0, 0], u_opt[1, 0]              # apply only the first input (receding horizon)
+        v, delta = u_opt[0, 0], u_opt[1, 0]
         self.send(v, delta)
-        self.log_tick(x0, v, delta)
-        self.x_bar, self.u_bar = shift(x_opt, u_opt)     # warm start for the next step
+        self.x_bar, self.u_bar = shift(x_opt, u_opt)
+        self.update_uptime(x, y)
 
 
 def main():
     rclpy.init()
-    rclpy.spin(Controller())
+    node = Controller()
+    try:
+        while rclpy.ok() and not node.done:          # stop spinning once the run is reported
+            rclpy.spin_once(node)
+    except KeyboardInterrupt:
+        pass
+    node.destroy_node()
+    if rclpy.ok():                                   # Ctrl+C may have shut it down already
+        rclpy.shutdown()
 
 
 if __name__ == '__main__':
