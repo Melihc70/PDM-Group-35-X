@@ -39,6 +39,9 @@ LEAD = 0.20                  # also constrain steps up to LEAD before / after th
 SLACK_WEIGHT = 1e4           # penalty on violating an obstacle constraint (soft constraint, MPC I p81-82)
 GUESS_STEER = np.deg2rad(3)  # small initial steering offset: picks a side to pass on (+ = left/above)
 
+# Smallest |v| used as LINEARISATION point (see shift). Only the linearisation point, not a limit on the car.
+V_LIN_MIN = 0.2              # [m/s]
+
 
 def initial_guess(x0):
     """Algorithm 1 lines 8-9: drive at full speed with a small steering offset (GUESS_STEER),
@@ -180,5 +183,10 @@ def shift(x_opt, u_opt):
     """Algorithm 1 lines 26-28: warm start for the next step.
     Drop the first step, repeat the last input, and extend the states with one model step."""
     u_bar = np.hstack([u_opt[:, 1:], u_opt[:, -1:]])                       # [u*_1 ... u*_{N-1}, u*_{N-1}]
+    # Only the linearisation point, not a limit on the car: linearising at v = 0 makes steering look useless
+    # (d theta_dot / d delta = 0) and the MPC can get stuck standing still. So |v_bar| >= V_LIN_MIN,
+    # keeping the sign (v_bar = 0 counts as forward). Not on the slides (own design choice).
+    slow = np.abs(u_bar[0]) < V_LIN_MIN
+    u_bar[0, slow] = np.where(u_bar[0, slow] < 0, -V_LIN_MIN, V_LIN_MIN)
     x_bar = np.hstack([x_opt[:, 1:], step(x_opt[:, -1], u_opt[:, -1])[:, None]])  # [x*_1 ... x*_N, f(x*_N, u*_{N-1})]
     return x_bar, u_bar
