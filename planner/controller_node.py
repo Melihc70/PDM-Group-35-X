@@ -58,6 +58,8 @@ class Controller(Node):
         self.d_min = math.inf        # closest distance from P to any obstacle so far [m]
         self.ages = []               # per tick: age of the state = now - odom stamp [s]
         self.solve_times = []        # per tick: solve_mpc time [s]
+        self.last_sign = 0           # sign of the last non-zero v sent (+1 forward, -1 reverse)
+        self.direction_changes = 0   # how often v changed sign (forward <-> reverse)
         self.done = False
 
         # ---- driven path, one row per tick, saved outside the repo ----
@@ -111,6 +113,7 @@ class Controller(Node):
             f'cumulative computation  : {self.compute_total:6.3f} s over {self.n_solves} solves '
             f'(mean {1e3 * self.compute_total / max(self.n_solves, 1):.1f} ms)\n'
             f'closest distance to an obstacle: {self.d_min:.3f} m ({safe})\n'
+            f'direction changes       : {self.direction_changes} (v changed sign {self.direction_changes} times)\n'
             f'state age               : mean {1e3 * np.mean(self.ages):.0f} ms, max {1e3 * np.max(self.ages):.0f} ms\n'
             f'solve time              : mean {1e3 * np.mean(self.solve_times):.0f} ms, '
             f'max {1e3 * np.max(self.solve_times):.0f} ms, '
@@ -156,6 +159,11 @@ class Controller(Node):
             return
 
         v, delta = u_opt[0, 0], u_opt[1, 0]              # apply only the first input (receding horizon)
+        sign = int(np.sign(round(v, 3)))                 # round: ignore v of about 0
+        if sign != 0:
+            if self.last_sign != 0 and sign != self.last_sign:
+                self.direction_changes += 1
+            self.last_sign = sign
         self.send(v, delta)
         self.log_row(x0, v, delta)
         self.x_bar, self.u_bar = shift(x_opt, u_opt)     # warm start for the next step
