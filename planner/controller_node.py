@@ -43,7 +43,9 @@ class Controller(Node):
         self.state = None                                                 # (x, y, theta), unknown until the first message
         self.x_bar = None                                                 # guess trajectory (warm start)
         self.u_bar = None
-        self.create_subscription(Odometry, '/car/odom', self.on_odom, 10)  # LISTEN: call on_odom for every new state
+        # LISTEN: call on_odom for every new state. Queue depth 1 = keep only the newest message:
+        # when a solve takes longer than DT, odom messages pile up and the MPC would start from an old state.
+        self.create_subscription(Odometry, '/car/odom', self.on_odom, 1)
         self.cmd_pub = self.create_publisher(Twist, '/car/cmd_vel', 10)   # TALK: channel to send commands on
         self.create_timer(DT, self.on_timer)                              # call on_timer every DT = 0.1 s
 
