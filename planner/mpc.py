@@ -35,10 +35,12 @@ GUESS_STEER = np.deg2rad(3)  # small initial steering offset: picks a side to pa
 
 
 def initial_guess(x0):
-    """Algorithm 1 lines 8-9: drive at half speed with a small steering offset (GUESS_STEER),
+    """Algorithm 1 lines 8-9: drive at full speed with a small steering offset (GUESS_STEER),
     rolled out with the nonlinear model. The offset makes the first guess pass the box on one side.
+    Full speed, not V_MAX/2: with the half-speed guess the plan stops short of the block, so the block
+    constraint (judged from the guess) switched on/off every step and the car jerked forward/back 4 times at the start.
     Returns x_bar (3 x N+1) and u_bar (2 x N)."""
-    u_bar = np.tile([[V_MAX / 2], [GUESS_STEER]], (1, N))   # u_k = (V_MAX/2, GUESS_STEER) for all k
+    u_bar = np.tile([[V_MAX], [GUESS_STEER]], (1, N))       # u_k = (V_MAX, GUESS_STEER) for all k
     x_bar = np.zeros((3, N + 1))
     x_bar[:, 0] = x0
     for k in range(N):
