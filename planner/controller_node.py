@@ -44,6 +44,7 @@ class Controller(Node):
 
         self.state = None                                                 # (x, y, theta), unknown until the first message
         self.stamp = None                                                 # when Gazebo measured that state (sim time) [s]
+        self.last_stamp = None                                            # stamp of the state used in the last control step
         self.x_bar = None                                                 # guess trajectory (warm start)
         self.u_bar = None
         self.u_sent = np.zeros(2)                                         # last command sent (v, delta)
@@ -62,6 +63,7 @@ class Controller(Node):
         self.d_min = math.inf        # closest distance from P to any obstacle so far [m]
         self.last_sign = 0           # sign of the last non-zero v sent (+1 forward, -1 reverse)
         self.direction_changes = 0   # how often v changed sign (forward <-> reverse)
+        self.skipped = 0             # timer ticks skipped because no new state had arrived
         self.done = False
 
         # ---- driven path, one row per tick, saved outside the repo ----
@@ -135,6 +137,7 @@ class Controller(Node):
             f'cumulative computation  : {total:6.3f} s over {n} solves (mean {1e3 * total / max(n, 1):.1f} ms)\n'
             f'closest distance to an obstacle: {self.d_min:.3f} m ({safe})\n'
             f'direction changes       : {self.direction_changes} (v changed sign {self.direction_changes} times)\n'
+            f'skipped ticks (no new state): {self.skipped}\n'
             f'state age               : mean {1e3 * np.mean(self.ages):.0f} ms, max {1e3 * np.max(self.ages):.0f} ms\n'
             f'solve time              : mean {1e3 * np.mean(self.solve_times):.0f} ms, '
             f'max {1e3 * np.max(self.solve_times):.0f} ms, '
@@ -145,6 +148,12 @@ class Controller(Node):
         """One control step: read state -> goal check -> delay compensation -> solve -> send -> log."""
         if self.state is None or self.done:
             return                                       # no state from Gazebo yet, or finished
+        # A solve longer than DT makes the timer fire twice in a row without new odom in between;
+        # solving again on the same state would overwrite the first command at once. So skip this tick.
+        if self.stamp == self.last_stamp:
+            self.skipped += 1
+            return
+        self.last_stamp = self.stamp
         x0 = np.array(self.state)
         if self.t_start is None:                         # first step = the car is at A
             self.t_start = self.now()
