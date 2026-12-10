@@ -7,6 +7,7 @@ At every step the nonlinear model is linearised around a guess trajectory
 (x_bar, u_bar), so the MPC problem is a QP (quadratic cost, linear constraints).
 Additions to Algorithm 1: a trust region on the steering (see TRUST_DELTA), and
 "one side + soft constraint" for each obstacle instead of big-M (see _obstacle_constraint).
+Before the car moves, refine_guess() improves the first guess with a few solves (sequential convex programming).
 The obstacles come from scenarios.py, the same room Gazebo loads.
 No ROS imports here: the same file is used offline and in Gazebo.
 
@@ -54,6 +55,21 @@ def initial_guess(x0):
     x_bar[:, 0] = x0
     for k in range(N):
         x_bar[:, k + 1] = step(x_bar[:, k], u_bar[:, k])
+    return x_bar, u_bar
+
+
+def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10):
+    """Before the car moves: solve the MPC a few times from the same state, each time linearising
+    around the previous plan (sequential convex programming, L03 p90), so the first plan is not
+    limited by a poor initial guess (the trust region allows only 5 deg per solve).
+    Returns the improved guess x_bar, u_bar."""
+    for _ in range(iterations):
+        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, r)
+        if u_opt is None:
+            break
+        x_bar, u_bar = x_opt, u_opt.copy()
+        slow = np.abs(u_bar[0]) < V_LIN_MIN          # same rule as shift(): never linearise at v = 0
+        u_bar[0, slow] = np.where(u_bar[0, slow] < 0, -V_LIN_MIN, V_LIN_MIN)
     return x_bar, u_bar
 
 

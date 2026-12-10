@@ -12,7 +12,7 @@ import time
 import numpy as np
 import matplotlib.pyplot as plt
 from model import step, DT
-from mpc import initial_guess, solve_mpc, shift
+from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import STAGES, R, GOAL_TOL, point_polygon_distance
 
 T_MAX = 30.0            # time limit [s]
@@ -37,6 +37,7 @@ def run(start, goal, obstacles, solve_delay=False, compensate=False):
             x_plan = step(x, u_sent, dt=min(expected_solve, DT))
         if x_bar is None:
             x_bar, u_bar = initial_guess(x_plan)
+            x_bar, u_bar = refine_guess(x_plan, goal, x_bar, u_bar, obstacles)   # before the car moves
         t0 = time.perf_counter()
         u_opt, x_opt = solve_mpc(x_plan, goal, x_bar, u_bar, obstacles)
         solve_times.append(time.perf_counter() - t0)
