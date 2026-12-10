@@ -10,6 +10,7 @@ from obstacles import Polygon, rectangle, polygons_intersect
 
 R = 0.40   # radius of the disc around the car [m]
 R_D = 1.5  # stage 4: detection radius, the target is found when it is this close to the car [m]
+GOAL_TOL = 0.2  # stages 1-3: the goal is reached when ||p - goal|| <= GOAL_TOL [m]
 
 
 def stage1():

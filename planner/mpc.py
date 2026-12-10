@@ -1,40 +1,55 @@
-"""MPC for the kinematic bicycle, WITH one rectangular obstacle (stage 1).
+"""MPC for the kinematic bicycle, WITH rectangular obstacles (stages 1-2).
 
-Algorithm 1 of the preliminary report, lines 7-28, plus obstacle avoidance (lines 19-20)
-and a trust region on the steering (see TRUST_DELTA).
+Follows Algorithm 1 of the preliminary report (Appendix B), lines 7-28,
+with the obstacle constraints (lines 19-20) but without the position box (line 21).
+
+At every step the nonlinear model is linearised around a guess trajectory
+(x_bar, u_bar), so the MPC problem is a QP (quadratic cost, linear constraints).
+Additions to Algorithm 1: a trust region on the steering (see TRUST_DELTA), and
+"one side + soft constraint" for each obstacle instead of big-M (see _obstacle_constraint).
+The obstacles come from scenarios.py, the same room Gazebo loads.
 No ROS imports here: the same file is used offline and in Gazebo.
+
+Speed: the problem has the same shape every step, only the numbers change. So it is built ONCE with
+cp.Parameter placeholders (CVXPY "DPP", Disciplined Parametrized Programming): CVXPY compiles it the first
+time, and later solves only plug in new values (~5-10 ms instead of ~70 ms per step, mostly compiling).
+Not on the slides; source: CVXPY documentation, Disciplined Parametrized Programming
+(cvxpy.org/tutorial/dpp), Agrawal et al., NeurIPS 2019 (check before citing).
 """
 import numpy as np
 import cvxpy as cp
 from model import step, linearize, V_MAX, DELTA_MAX
+from scenarios import R      # radius of the disc around the car [m]
 
 N = 20                      # prediction horizon [steps] (N * DT = 2 s ahead)
 
-Q = np.diag([1.0, 1.0])
-R = np.diag([0.1, 0.1])
-P = 10 * Q
+# Weights of the cost (report eq. 9, Algorithm 1 line 15)
+Q = np.diag([1.0, 1.0])     # position error: x and y are equally important
+R_U = np.diag([0.1, 0.1])   # input effort: small, so it only smooths the inputs and does not slow the car much
+P = 10 * Q                  # terminal cost: the end of the plan should be close to B (pulls the plan towards the goal)
 
+# Trust region (NOT in Algorithm 1): the linearised model is only accurate close to the guess.
+# Without this, the plan jumped between -30 and +30 deg steering and its predictions were up to 4 m off
+# the true model. With |delta_k - delta_bar_k| <= 5 deg the error stays below ~0.8 m.
 TRUST_DELTA = np.deg2rad(5)
 
-# ---- Rectangular obstacle (axis-aligned), in the same frame as /car/odom ----
-OBSTACLE_CENTER = np.array([2.5, 0.0])   # CHANGE: pose from your world file [m]
-OBSTACLE_SIZE = np.array([1.0, 1.0])     # full size in x and y [m]  (from the image: about 1 m x 1 m)
-CAR_RADIUS = 0.35                        # car half-length/width, rounded up [m]
-SAFETY = 0.10                            # extra margin [m]
-LEAD = 0.20                              # constrain a bit before/after the box in x [m]
-
-# Box inflated by the car size, so the car's reference point can be treated as a point.
-_half = OBSTACLE_SIZE / 2 + CAR_RADIUS + SAFETY
-XMIN, XMAX = OBSTACLE_CENTER[0] - _half[0], OBSTACLE_CENTER[0] + _half[0]
-YMIN, YMAX = OBSTACLE_CENTER[1] - _half[1], OBSTACLE_CENTER[1] + _half[1]
-
-SLACK_WEIGHT = 1e4           # penalty on violating the obstacle constraint (soft constraint)
+# Obstacles ("one side + soft constraint", see _obstacle_constraint)
+LEAD = 0.20                  # also constrain steps up to LEAD before / after the inflated box in x [m],
+                             # so the car is already on its side when it reaches the box
+SLACK_WEIGHT = 1e4           # penalty on violating an obstacle constraint (soft constraint, MPC I p81-82)
 GUESS_STEER = np.deg2rad(3)  # small initial steering offset: picks a side to pass on (+ = left/above)
+
+# Smallest |v| used as LINEARISATION point (see shift). Only the linearisation point, not a limit on the car.
+V_LIN_MIN = 0.2              # [m/s]
 
 
 def initial_guess(x0):
-    """Drive at half speed with a small steering offset, rolled out with the nonlinear model."""
-    u_bar = np.tile([[V_MAX / 2], [GUESS_STEER]], (1, N))
+    """Algorithm 1 lines 8-9: drive at full speed with a small steering offset (GUESS_STEER),
+    rolled out with the nonlinear model. The offset makes the first guess pass the box on one side.
+    Full speed, not V_MAX/2: with the half-speed guess the plan stops short of the block, so the block
+    constraint (judged from the guess) switched on/off every step and the car jerked forward/back 4 times at the start.
+    Returns x_bar (3 x N+1) and u_bar (2 x N)."""
+    u_bar = np.tile([[V_MAX], [GUESS_STEER]], (1, N))       # u_k = (V_MAX, GUESS_STEER) for all k
     x_bar = np.zeros((3, N + 1))
     x_bar[:, 0] = x0
     for k in range(N):
@@ -42,59 +57,136 @@ def initial_guess(x0):
     return x_bar, u_bar
 
 
-def _obstacle_constraint(x_bar):
-    """Linear constraint for "stay outside the rectangle".
+def _obstacle_constraint(x_bar, poly, r):
+    """Linear constraint for "stay outside the rectangle poly" (Algorithm 1 lines 19-20).
 
-    Outside a rectangle = left of it OR right of it OR ... (a union, so not convex).
-    We pick ONE side from the guess trajectory, which makes it linear:
-        pass above:  y_k >= YMAX      pass below:  y_k <= YMIN
+    The box is inflated by the car radius r (Minkowski sum, MPC I p72), so P can be treated as a point.
+    Outside a rectangle = left of it OR right of it OR above OR below (a union, so not convex).
+    We pick ONE side from the guess trajectory, which makes it linear (one half-plane, MPC I p59-60):
+        pass above:  y_k >= ymax      pass below:  y_k <= ymin
     The constraint is only applied to the steps whose guess x lies next to the box
-    (XMIN - LEAD <= x <= XMAX + LEAD); before and after that the car is free.
+    (xmin - LEAD <= x <= xmax + LEAD); before and after that the car is free.
+    Limitation: "next to the box" is measured in x only, so this assumes the car passes the box moving in +x.
     Returns (sign, bound, steps): sign * y_k >= bound for k in steps, or None if no step is near the box.
     """
-    steps = [k for k in range(1, N + 1) if XMIN - LEAD <= x_bar[0, k] <= XMAX + LEAD]
+    # This method only works for axis-aligned rectangles: 4 corners, every edge horizontal or vertical.
+    V = poly.vertices
+    edges = np.roll(V, -1, axis=0) - V
+    axis_aligned = all(np.isclose(dx, 0) or np.isclose(dy, 0) for dx, dy in edges)
+    if len(V) != 4 or not axis_aligned:
+        raise ValueError("one-side method only supports axis-aligned rectangles; "
+                         "stage 3+ needs the team's obstacle method")
+
+    # inflated box [xmin, xmax] x [ymin, ymax]
+    xmin, xmax = V[:, 0].min() - r, V[:, 0].max() + r
+    ymin, ymax = V[:, 1].min() - r, V[:, 1].max() + r
+
+    steps = [k for k in range(1, N + 1) if xmin - LEAD <= x_bar[0, k] <= xmax + LEAD]
     if not steps:
         return None
     # How much does the guess violate each option? Take the side that needs the smaller correction.
-    above = sum(max(0.0, YMAX - x_bar[1, k]) for k in steps)
-    below = sum(max(0.0, x_bar[1, k] - YMIN) for k in steps)
+    above = sum(max(0.0, ymax - x_bar[1, k]) for k in steps)
+    below = sum(max(0.0, x_bar[1, k] - ymin) for k in steps)
     if above <= below:
-        return 1.0, YMAX, steps        #  y_k >= YMAX
-    return -1.0, -YMIN, steps          # -y_k >= -YMIN  <=>  y_k <= YMIN
+        return 1.0, ymax, steps        #  y_k >= ymax
+    return -1.0, -ymin, steps          # -y_k >= -ymin  <=>  y_k <= ymin
 
 
-def solve_mpc(x0, goal, x_bar, u_bar):
-    x = cp.Variable((3, N + 1))
-    u = cp.Variable((2, N))
+# Built problems, one per number of obstacles (built on first use, see _build).
+_PROBLEMS = {}
 
+
+def _build(n_obstacles):
+    """Build the MPC problem ONCE with cp.Parameter placeholders (Algorithm 1 lines 15-20).
+
+    Everything that changes from step to step is a Parameter: x0, goal, the trust-region centre delta_bar,
+    the linearised model A_k, B_k, c_k, and per obstacle the constraint  sign_k * y_k + s_k >= bound_k.
+    Returns the problem, the variables x, u and a dict with the parameters.
+    """
+    x = cp.Variable((3, N + 1))                         # x_0 ... x_N
+    u = cp.Variable((2, N))                             # u_0 ... u_{N-1}
+    par = {'x0': cp.Parameter(3), 'goal': cp.Parameter(2),
+           'delta_bar': cp.Parameter(N),                # trust-region centre: guess steering per step
+           'A': [cp.Parameter((3, 3)) for _ in range(N)],
+           'B': [cp.Parameter((3, 2)) for _ in range(N)],
+           'c': [cp.Parameter(3) for _ in range(N)],
+           'sign': [cp.Parameter(N) for _ in range(n_obstacles)],     # +1 above, -1 below, 0 = not active
+           'bound': [cp.Parameter(N) for _ in range(n_obstacles)]}
+
+    # Cost (line 15). sum_squares(sqrt(Q) @ e) = e^T Q e because Q, R_U, P are diagonal. We use it instead of
+    # quad_form(e, Q): quad_form with a Parameter inside (goal) is not DPP and would undo the speed-up.
+    sQ, sR, sP = np.sqrt(Q), np.sqrt(R_U), np.sqrt(P)
     cost = 0
-    constraints = [x[:, 0] == x0]
+    constraints = [x[:, 0] == par['x0']]                                          # line 16: x_0 = x(t)
     for k in range(N):
-        A, B, c = linearize(x_bar[:, k], u_bar[:, k])
-        constraints += [x[:, k + 1] == A @ x[:, k] + B @ u[:, k] + c]
-        constraints += [cp.abs(u[0, k]) <= V_MAX,
-                        cp.abs(u[1, k]) <= DELTA_MAX]
-        constraints += [cp.abs(u[1, k] - u_bar[1, k]) <= TRUST_DELTA]
-        cost += cp.quad_form(x[:2, k] - goal, Q) + cp.quad_form(u[:, k], R)
-    cost += cp.quad_form(x[:2, N] - goal, P)
+        constraints += [x[:, k + 1] == par['A'][k] @ x[:, k] + par['B'][k] @ u[:, k] + par['c'][k]]  # line 17
+        constraints += [cp.abs(u[0, k]) <= V_MAX,                                 # line 18: |v_k| <= v_max
+                        cp.abs(u[1, k]) <= DELTA_MAX]                             #          |delta_k| <= delta_max
+        constraints += [cp.abs(u[1, k] - par['delta_bar'][k]) <= TRUST_DELTA]     # trust region: stay near the guess
+        cost += cp.sum_squares(sQ @ (x[:2, k] - par['goal'])) + cp.sum_squares(sR @ u[:, k])   # stage cost
+    cost += cp.sum_squares(sP @ (x[:2, N] - par['goal']))                         # terminal cost
 
-    # Obstacle (lines 19-20), soft so the problem does not become infeasible
-    obs = _obstacle_constraint(x_bar)
-    if obs is not None:
-        sign, bound, steps = obs
-        slack = cp.Variable(len(steps), nonneg=True)
-        for j, k in enumerate(steps):
-            constraints += [sign * x[1, k] + slack[j] >= bound]
+    # Obstacles (lines 19-20). Soft: a slack s_k >= 0 may violate the constraint at a high price
+    # (SLACK_WEIGHT), so the QP never becomes infeasible when the guess starts on the wrong side.
+    # Step k = 1..N uses entry k-1 of sign / bound.
+    for i in range(n_obstacles):
+        slack = cp.Variable(N, nonneg=True)                                       # own slack variables per obstacle
+        for k in range(1, N + 1):
+            constraints += [par['sign'][i][k - 1] * x[1, k] + slack[k - 1] >= par['bound'][i][k - 1]]
         cost += SLACK_WEIGHT * cp.sum(slack)
 
     problem = cp.Problem(cp.Minimize(cost), constraints)
+    assert problem.is_dpp(), "MPC problem is not DPP: CVXPY would recompile it every step (slow)"
+    return problem, x, u, par
+
+
+def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R):
+    """Solve the MPC problem once (Algorithm 1 lines 11-21, without the position box).
+
+    x0     : current state [x, y, theta]
+    goal   : goal position B = [x_B, y_B]
+    x_bar, u_bar : guess trajectory to linearise around (3 x N+1, 2 x N)
+    obstacles : list of Polygon objects from scenarios.py (empty = no obstacles)
+    r      : radius of the disc around the car; obstacles are inflated by it
+    Returns the optimal inputs u (2 x N) and predicted states x (3 x N+1).
+    """
+    if len(obstacles) not in _PROBLEMS:
+        _PROBLEMS[len(obstacles)] = _build(len(obstacles))          # first call: build + compile once
+    problem, x, u, par = _PROBLEMS[len(obstacles)]
+
+    # Fill in this step's numbers
+    par['x0'].value = np.asarray(x0, dtype=float)
+    par['goal'].value = np.asarray(goal, dtype=float)
+    par['delta_bar'].value = u_bar[1, :]
+    for k in range(N):
+        A, B, c = linearize(x_bar[:, k], u_bar[:, k])               # lines 11-13: A_k, B_k, c_k
+        par['A'][k].value, par['B'][k].value, par['c'][k].value = A, B, c
+    for i, poly in enumerate(obstacles):
+        sign = np.zeros(N)                                          # default: 0 * y_k + s_k >= -1000,
+        bound = np.full(N, -1000.0)                                 # which is never active (s_k = 0)
+        obs = _obstacle_constraint(x_bar, poly, r)
+        if obs is not None:                                         # this obstacle is near the plan
+            s, b, steps = obs
+            for k in steps:
+                sign[k - 1], bound[k - 1] = s, b
+        par['sign'][i].value, par['bound'][i].value = sign, bound
+
+    # QP, so any QP solver works. We name Clarabel explicitly: otherwise CVXPY picks Gurobi (installed),
+    # whose free pip licence refuses quadratic problems with more than 200 variables (ours has ~350 after CVXPY's reformulation).
     problem.solve(solver=cp.CLARABEL)
     if problem.status != cp.OPTIMAL:
-        return None, None
+        return None, None                                           # line 22: infeasible / failed
     return u.value, x.value
 
 
 def shift(x_opt, u_opt):
-    u_bar = np.hstack([u_opt[:, 1:], u_opt[:, -1:]])
-    x_bar = np.hstack([x_opt[:, 1:], step(x_opt[:, -1], u_opt[:, -1])[:, None]])
+    """Algorithm 1 lines 26-28: warm start for the next step.
+    Drop the first step, repeat the last input, and extend the states with one model step."""
+    u_bar = np.hstack([u_opt[:, 1:], u_opt[:, -1:]])                       # [u*_1 ... u*_{N-1}, u*_{N-1}]
+    # Only the linearisation point, not a limit on the car: linearising at v = 0 makes steering look useless
+    # (d theta_dot / d delta = 0) and the MPC can get stuck standing still. So |v_bar| >= V_LIN_MIN,
+    # keeping the sign (v_bar = 0 counts as forward). Not on the slides (own design choice).
+    slow = np.abs(u_bar[0]) < V_LIN_MIN
+    u_bar[0, slow] = np.where(u_bar[0, slow] < 0, -V_LIN_MIN, V_LIN_MIN)
+    x_bar = np.hstack([x_opt[:, 1:], step(x_opt[:, -1], u_opt[:, -1])[:, None]])  # [x*_1 ... x*_N, f(x*_N, u*_{N-1})]
     return x_bar, u_bar

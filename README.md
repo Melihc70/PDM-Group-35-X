@@ -11,8 +11,8 @@ Repository for all code and miscellaneous files created for the MSc Robotics Pla
 
 <h2>Worlds</h2>
 
-Obstacles, start and goal of every stage are defined only in `planner/scenarios.py`. The Gazebo worlds are generated from it, and the planner will read the
-same scenarios (not connected yet).
+Obstacles, start and goal of every stage are defined only in `planner/scenarios.py`. The Gazebo worlds are generated from it, and the planner reads the
+same scenarios, so it plans in the same room the car drives in.
 The `.world` files in `worlds/` are generated from it: **never edit a `.world` file by hand**, change `scenarios.py` and regenerate.
 
 Generate a world (inside `pixi shell`, from the repo root):
@@ -30,6 +30,32 @@ ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/<name>.world     # wh
 
 The view is top-down (orthographic) with +x to the right and +y up. Red: obstacles, blue: the car
 (yellow strip = front), green disc: the goal.
+
+<h2>Run the planner in Gazebo</h2>
+
+Two terminals, both inside `pixi shell`, from the repo root (restart Gazebo before every run, so the car is back at the start):
+```bash
+# terminal 1: the world
+ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage1.world
+# terminal 2: the MPC controller
+python planner/controller_node.py --ros-args -p scenario:=stage1 -p use_sim_time:=true
+```
+
+ROS parameters of `controller_node.py`:
+- `scenario` (default `stage1`): which room from `planner/scenarios.py` to plan in; must match the world opened in terminal 1.
+- `seed` (default `0`): only for `stage3` / `stage4`, must match the seed of the world file.
+- `compensate_delay` (default `true`): start the MPC from the state predicted at the moment the new command takes effect
+  (the old command keeps driving the car while the MPC solves). Set to `false` to compare.
+- `use_sim_time:=true`: use Gazebo's clock, needed for correct times and state ages in the report.
+
+At the goal the node prints a run report (completion time, solve times, state age, direction changes,
+closest distance to an obstacle). The driven path is saved to `~/pdm_runs/<scenario>_gazebo.csv` (outside the repo).
+
+Stage 2 example: open `worlds/stage2.world` and use `-p scenario:=stage2`.
+Stage 3 / 4 currently stop with a `ValueError`: the obstacle method used now only supports axis-aligned rectangles,
+until the team picks the obstacle method for general polygons.
+
+Offline test (no Gazebo): `python planner/test_mpc.py`.
 
 <h2>Copied resources</h2>
 [Placeholder text]
