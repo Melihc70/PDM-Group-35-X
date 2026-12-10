@@ -1,12 +1,15 @@
-"""MPC for the kinematic bicycle, WITH rectangular obstacles (stages 1-2).
+"""MPC for the kinematic bicycle, WITH convex polygon obstacles (stages 1-3).
 
 Follows Algorithm 1 of the preliminary report (Appendix B), lines 7-28,
 with the obstacle constraints (lines 19-20) but without the position box (line 21).
 
 At every step the nonlinear model is linearised around a guess trajectory
 (x_bar, u_bar), so the MPC problem is a QP (quadratic cost, linear constraints).
-Additions to Algorithm 1: a trust region on the steering (see TRUST_DELTA), and
-"one side + soft constraint" for each obstacle instead of big-M (see _obstacle_constraint).
+Additions to Algorithm 1: a trust region on the steering (see TRUST_DELTA), and one soft half-plane
+per obstacle per step instead of big-M:
+  - axis-aligned rectangles (stages 1-2): "one side", pass above or below (see _obstacle_constraint);
+  - every other convex polygon (stage 3): "closest-point lines" (see _obstacle_lines).
+Both give the same form  normal_k . p_k + s_k >= bound_k, so solve_mpc fills in the same parameters.
 Before the car moves, refine_guess() improves the first guess with a few solves (sequential convex programming).
 The obstacles come from scenarios.py, the same room Gazebo loads.
 No ROS imports here: the same file is used offline and in Gazebo.
@@ -73,8 +76,18 @@ def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10):
     return x_bar, u_bar
 
 
+def is_axis_aligned_rectangle(poly):
+    """4 corners and every edge horizontal or vertical."""
+    edges = np.roll(poly.vertices, -1, axis=0) - poly.vertices
+    return len(poly.vertices) == 4 and all(np.isclose(dx, 0) or np.isclose(dy, 0) for dx, dy in edges)
+
+
+# Which obstacle method is used when (decided in solve_mpc):
+#   axis-aligned rectangle (stages 1-2) -> _obstacle_constraint ("one side": above or below)
+#   any other convex polygon (stage 3)  -> _obstacle_lines ("closest-point lines")
 def _obstacle_constraint(x_bar, poly, r):
     """Linear constraint for "stay outside the rectangle poly" (Algorithm 1 lines 19-20).
+    Only for axis-aligned rectangles (see is_axis_aligned_rectangle).
 
     The box is inflated by the car radius r (Minkowski sum, MPC I p72), so P can be treated as a point.
     Outside a rectangle = left of it OR right of it OR above OR below (a union, so not convex).
@@ -85,14 +98,7 @@ def _obstacle_constraint(x_bar, poly, r):
     Limitation: "next to the box" is measured in x only, so this assumes the car passes the box moving in +x.
     Returns (sign, bound, steps): sign * y_k >= bound for k in steps, or None if no step is near the box.
     """
-    # This method only works for axis-aligned rectangles: 4 corners, every edge horizontal or vertical.
     V = poly.vertices
-    edges = np.roll(V, -1, axis=0) - V
-    axis_aligned = all(np.isclose(dx, 0) or np.isclose(dy, 0) for dx, dy in edges)
-    if len(V) != 4 or not axis_aligned:
-        raise ValueError("one-side method only supports axis-aligned rectangles; "
-                         "stage 3+ needs the team's obstacle method")
-
     # inflated box [xmin, xmax] x [ymin, ymax]
     xmin, xmax = V[:, 0].min() - r, V[:, 0].max() + r
     ymin, ymax = V[:, 1].min() - r, V[:, 1].max() + r
@@ -108,6 +114,42 @@ def _obstacle_constraint(x_bar, poly, r):
     return -1.0, -ymin, steps          # -y_k >= -ymin  <=>  y_k <= ymin
 
 
+def _closest_point(p, poly):
+    """Closest point q on the convex polygon poly to point p, and the unit normal n pointing from the
+    polygon towards p. If p is inside the polygon, n is the normal of the nearest face (push out through it)."""
+    V = poly.vertices
+    best = None
+    for f in range(len(V)):
+        a, b = V[f], V[(f + 1) % len(V)]
+        t = np.clip((p - a) @ (b - a) / ((b - a) @ (b - a)), 0.0, 1.0)
+        q = a + t * (b - a)                                  # closest point on face f
+        d = np.linalg.norm(p - q)
+        if best is None or d < best[0]:
+            best = (d, q, poly.normals[f])
+    d, q, n_face = best
+    if poly.contains(p) or d < 1e-9:
+        return q, n_face
+    return q, (p - q) / d
+
+
+def _obstacle_lines(x0, x_bar, poly, r):
+    """Linear constraint "stay outside poly" for every step k = 1..N (one half-plane, MPC I p59-65).
+    Take the guess position p_bar_k, the closest point q on the obstacle and the normal n from q to p_bar_k.
+    A convex obstacle lies completely behind the line through q with normal n, so  n . p_k >= n . q + r
+    keeps the disc of radius r around P outside the obstacle. If the car itself is not on the safe side of
+    that line (the guess is wrong), the line seen from the car's current position is used instead.
+    Returns normals (N x 2) and bounds (N)."""
+    p_now = np.asarray(x0[:2], dtype=float)
+    q0, n0 = _closest_point(p_now, poly)
+    normals, bounds = np.zeros((N, 2)), np.zeros(N)
+    for k in range(1, N + 1):
+        q, n = _closest_point(x_bar[:2, k], poly)
+        if n @ (p_now - q) < r:                              # car not on the safe side: use the line seen from the car
+            q, n = q0, n0
+        normals[k - 1], bounds[k - 1] = n, n @ q + r
+    return normals, bounds
+
+
 # Built problems, one per number of obstacles (built on first use, see _build).
 _PROBLEMS = {}
 
@@ -116,7 +158,7 @@ def _build(n_obstacles):
     """Build the MPC problem ONCE with cp.Parameter placeholders (Algorithm 1 lines 15-20).
 
     Everything that changes from step to step is a Parameter: x0, goal, the trust-region centre delta_bar,
-    the linearised model A_k, B_k, c_k, and per obstacle the constraint  sign_k * y_k + s_k >= bound_k.
+    the linearised model A_k, B_k, c_k, and per obstacle the constraint  normal_k . p_k + s_k >= bound_k.
     Returns the problem, the variables x, u and a dict with the parameters.
     """
     x = cp.Variable((3, N + 1))                         # x_0 ... x_N
@@ -126,7 +168,7 @@ def _build(n_obstacles):
            'A': [cp.Parameter((3, 3)) for _ in range(N)],
            'B': [cp.Parameter((3, 2)) for _ in range(N)],
            'c': [cp.Parameter(3) for _ in range(N)],
-           'sign': [cp.Parameter(N) for _ in range(n_obstacles)],     # +1 above, -1 below, 0 = not active
+           'normal': [cp.Parameter((N, 2)) for _ in range(n_obstacles)],   # one row per step; (0, 0) = not active
            'bound': [cp.Parameter(N) for _ in range(n_obstacles)]}
 
     # Cost (line 15). sum_squares(sqrt(Q) @ e) = e^T Q e because Q, R_U, P are diagonal. We use it instead of
@@ -144,11 +186,10 @@ def _build(n_obstacles):
 
     # Obstacles (lines 19-20). Soft: a slack s_k >= 0 may violate the constraint at a high price
     # (SLACK_WEIGHT), so the QP never becomes infeasible when the guess starts on the wrong side.
-    # Step k = 1..N uses entry k-1 of sign / bound.
+    # Step k = 1..N uses row k-1 of normal / bound:  normal_k . p_k + s_k >= bound_k  (all N steps in one line).
     for i in range(n_obstacles):
         slack = cp.Variable(N, nonneg=True)                                       # own slack variables per obstacle
-        for k in range(1, N + 1):
-            constraints += [par['sign'][i][k - 1] * x[1, k] + slack[k - 1] >= par['bound'][i][k - 1]]
+        constraints += [cp.sum(cp.multiply(par['normal'][i], x[:2, 1:].T), axis=1) + slack >= par['bound'][i]]
         cost += SLACK_WEIGHT * cp.sum(slack)
 
     problem = cp.Problem(cp.Minimize(cost), constraints)
@@ -178,14 +219,16 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R):
         A, B, c = linearize(x_bar[:, k], u_bar[:, k])               # lines 11-13: A_k, B_k, c_k
         par['A'][k].value, par['B'][k].value, par['c'][k].value = A, B, c
     for i, poly in enumerate(obstacles):
-        sign = np.zeros(N)                                          # default: 0 * y_k + s_k >= -1000,
-        bound = np.full(N, -1000.0)                                 # which is never active (s_k = 0)
-        obs = _obstacle_constraint(x_bar, poly, r)
-        if obs is not None:                                         # this obstacle is near the plan
-            s, b, steps = obs
-            for k in steps:
-                sign[k - 1], bound[k - 1] = s, b
-        par['sign'][i].value, par['bound'][i].value = sign, bound
+        if is_axis_aligned_rectangle(poly):                         # stages 1-2: one side (above / below)
+            normal, bound = np.zeros((N, 2)), np.full(N, -1000.0)   # inactive: 0 . p_k + s_k >= -1000
+            obs = _obstacle_constraint(x_bar, poly, r)
+            if obs is not None:                                     # this obstacle is near the plan
+                sgn, b, steps = obs
+                for k in steps:
+                    normal[k - 1], bound[k - 1] = (0.0, sgn), b
+        else:                                                       # other convex polygons: closest-point lines
+            normal, bound = _obstacle_lines(x0, x_bar, poly, r)
+        par['normal'][i].value, par['bound'][i].value = normal, bound
 
     # QP, so any QP solver works. We name Clarabel explicitly: otherwise CVXPY picks Gurobi (installed),
     # whose free pip licence refuses quadratic problems with more than 200 variables (ours has ~350 after CVXPY's reformulation).
