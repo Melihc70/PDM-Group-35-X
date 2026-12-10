@@ -17,7 +17,7 @@ from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import Twist
 from model import step, L, DT
-from mpc import initial_guess, solve_mpc, shift
+from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import STAGES, R, R_D, GOAL_TOL, point_polygon_distance
 
 # Uptime: a step is "uptime" if the car's detection disc (radius R_D) covers at least one new grid cell.
@@ -189,11 +189,19 @@ class Controller(Node):
             self.done = True
             return
 
+        if self.x_bar is None:                           # no guess yet: the car stands still (start, or after a failed solve)
+            # This tick only builds and refines the first guess (~50-150 ms, once) and sends nothing.
+            # Its time is not stored in solve_times (so delay compensation ignores it) and no tick is logged.
+            # last_stamp = None: the next tick may solve on this same state without being skipped,
+            # since no command was sent here that a second solve could overwrite.
+            self.x_bar, self.u_bar = initial_guess(x0)
+            self.x_bar, self.u_bar = refine_guess(x0, self.goal, self.x_bar, self.u_bar, self.obstacles)
+            self.last_stamp = None
+            return
+
         age = self.now() - self.stamp                    # how old is the state the MPC starts from?
         self.ages.append(age)
         x_plan = self.predict_state(x0, age) if self.compensate else x0
-        if self.x_bar is None:
-            self.x_bar, self.u_bar = initial_guess(x_plan)
 
         t0 = time.perf_counter()
         u_opt, x_opt = solve_mpc(x_plan, self.goal, self.x_bar, self.u_bar, self.obstacles)
