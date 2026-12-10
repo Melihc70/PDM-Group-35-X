@@ -21,13 +21,15 @@ def stage1():
 
 
 def stage2():
-    # three rectangles, alternating below / above y = 0, so the car has to weave
+    # three rectangles, alternating above / below y = 0, so the car has to weave.
+    # They are spread out (3 m apart in x) so a car with r = 0.40 m and R_min = 0.52 m can weave
+    # between the inflated blocks without full-lock turns or reversing.
     return {"name": "stage2",
             "obstacles": [rectangle(2.5, 0.5, 1.0, 1.0),
-                          rectangle(4.5, -0.8, 0.8, 1.6),
-                          rectangle(6.5, 0.6, 1.2, 0.8)],
+                          rectangle(5.5, -0.8, 0.8, 1.6),
+                          rectangle(8.5, 0.6, 1.2, 0.8)],
             "start": (0, 0, 0),
-            "goal": (8, 0)}
+            "goal": (11, 0)}
 
 
 def random_obstacles(rng, n_obstacles, low, high, allowed, r=R):
