@@ -115,4 +115,5 @@ if __name__ == "__main__":
     run_scenario("Test 3 (stage1 with simulated solve delay), with compensation", STAGES["stage1"](),
                  solve_delay=True, compensate=True)
     run_scenario("stage2 (info only)", STAGES["stage2"]())
+    run_scenario("stage3 seed 0 (info only)", STAGES["stage3"](0))
     plt.show()
