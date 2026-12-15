@@ -268,7 +268,8 @@ class Controller(Node):
             # last_stamp = None: the next tick may solve on this same state without being skipped,
             # since no command was sent here that a second solve could overwrite.
             self.x_bar, self.u_bar = initial_guess(x0)
-            self.x_bar, self.u_bar = refine_guess(x0, goal, self.x_bar, self.u_bar, self.obstacles, room=self.room)
+            self.x_bar, self.u_bar = refine_guess(x0, goal, self.x_bar, self.u_bar, self.obstacles, room=self.room,
+                                                  v_prev=self.u_sent[0])
             self.last_stamp = None
             return
 
@@ -277,7 +278,8 @@ class Controller(Node):
         x_plan = self.predict_state(x0, age) if self.compensate else x0
 
         t0 = time.perf_counter()
-        u_opt, x_opt = solve_mpc(x_plan, goal, self.x_bar, self.u_bar, self.obstacles, room=self.room)
+        u_opt, x_opt = solve_mpc(x_plan, goal, self.x_bar, self.u_bar, self.obstacles, room=self.room,
+                                 v_prev=self.u_sent[0])
         self.solve_times.append(time.perf_counter() - t0)
 
         if u_opt is None:

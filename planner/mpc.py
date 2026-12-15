@@ -22,7 +22,7 @@ Not on the slides; source: CVXPY documentation, Disciplined Parametrized Program
 """
 import numpy as np
 import cvxpy as cp
-from model import step, linearize, V_MAX, DELTA_MAX
+from model import step, linearize, V_MAX, DELTA_MAX, DT
 from scenarios import R      # radius of the disc around the car [m]
 
 N = 20                      # prediction horizon [steps] (N * DT = 2 s ahead)
@@ -31,6 +31,8 @@ N = 20                      # prediction horizon [steps] (N * DT = 2 s ahead)
 Q = np.diag([1.0, 1.0])     # position error: x and y are equally important
 R_U = np.diag([0.1, 0.1])   # input effort: small, so it only smooths the inputs and does not slow the car much
 P = 10 * Q                  # terminal cost: the end of the plan should be close to B (pulls the plan towards the goal)
+REVERSE_WEIGHT = 0.3
+A_MAX = 2.0
 
 # Trust region (NOT in Algorithm 1): the linearised model is only accurate close to the guess.
 # Without this, the plan jumped between -30 and +30 deg steering and its predictions were up to 4 m off
@@ -61,13 +63,13 @@ def initial_guess(x0):
     return x_bar, u_bar
 
 
-def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10, room=None):
+def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10, room=None, v_prev=0.0):
     """Before the car moves: solve the MPC a few times from the same state, each time linearising
     around the previous plan (sequential convex programming, L03 p90), so the first plan is not
     limited by a poor initial guess (the trust region allows only 5 deg per solve).
     Returns the improved guess x_bar, u_bar."""
     for _ in range(iterations):
-        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, r, room)
+        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, r, room, v_prev)
         if u_opt is None:
             break
         x_bar, u_bar = x_opt, u_opt.copy()
@@ -165,6 +167,7 @@ def _build(n_obstacles):
     u = cp.Variable((2, N))                             # u_0 ... u_{N-1}
     par = {'x0': cp.Parameter(3), 'goal': cp.Parameter(2),
            'delta_bar': cp.Parameter(N),                # trust-region centre: guess steering per step
+           'v_prev': cp.Parameter(),
            'A': [cp.Parameter((3, 3)) for _ in range(N)],
            'B': [cp.Parameter((3, 2)) for _ in range(N)],
            'c': [cp.Parameter(3) for _ in range(N)],
@@ -183,6 +186,9 @@ def _build(n_obstacles):
         constraints += [cp.abs(u[1, k] - par['delta_bar'][k]) <= TRUST_DELTA]     # trust region: stay near the guess
         cost += cp.sum_squares(sQ @ (x[:2, k] - par['goal'])) + cp.sum_squares(sR @ u[:, k])   # stage cost
     cost += cp.sum_squares(sP @ (x[:2, N] - par['goal']))                         # terminal cost
+    cost += REVERSE_WEIGHT * cp.sum(cp.pos(-u[0, :]))
+    constraints += [cp.abs(u[0, 0] - par['v_prev']) <= A_MAX * DT,
+                    cp.abs(cp.diff(u[0, :])) <= A_MAX * DT]
 
     # Obstacles (lines 19-20). Soft: a slack s_k >= 0 may violate the constraint at a high price
     # (SLACK_WEIGHT), so the QP never becomes infeasible when the guess starts on the wrong side.
@@ -197,7 +203,7 @@ def _build(n_obstacles):
     return problem, x, u, par
 
 
-def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None):
+def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None, v_prev=0.0):
     """Solve the MPC problem once (Algorithm 1 lines 11-21; the position box only when room is given).
 
     x0     : current state [x, y, theta]
@@ -221,6 +227,7 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None):
     par['x0'].value = np.asarray(x0, dtype=float)
     par['goal'].value = np.asarray(goal, dtype=float)
     par['delta_bar'].value = u_bar[1, :]
+    par['v_prev'].value = float(v_prev)
     for k in range(N):
         A, B, c = linearize(x_bar[:, k], u_bar[:, k])               # lines 11-13: A_k, B_k, c_k
         par['A'][k].value, par['B'][k].value, par['c'][k].value = A, B, c

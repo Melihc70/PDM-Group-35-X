@@ -37,9 +37,9 @@ def run(start, goal, obstacles, solve_delay=False, compensate=False):
             x_plan = step(x, u_sent, dt=min(expected_solve, DT))
         if x_bar is None:
             x_bar, u_bar = initial_guess(x_plan)
-            x_bar, u_bar = refine_guess(x_plan, goal, x_bar, u_bar, obstacles)   # before the car moves
+            x_bar, u_bar = refine_guess(x_plan, goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])   # before the car moves
         t0 = time.perf_counter()
-        u_opt, x_opt = solve_mpc(x_plan, goal, x_bar, u_bar, obstacles)
+        u_opt, x_opt = solve_mpc(x_plan, goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])
         solve_times.append(time.perf_counter() - t0)
         if u_opt is None:
             print(f"  step {t}: MPC failed, stop")

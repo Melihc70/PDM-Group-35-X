@@ -133,6 +133,7 @@ def search_with_mpc(scenario, lookahead=LOOKAHEAD, reach=REACH, t_max=T_MAX):
     mark_explored(X, Y, explored, x[:2])
     path = None
     x_bar = u_bar = None
+    v_prev = 0.0
     found = False
     legs = 0
     length = 0.0
@@ -155,13 +156,14 @@ def search_with_mpc(scenario, lookahead=LOOKAHEAD, reach=REACH, t_max=T_MAX):
         goal = follow_point(path, p, lookahead)
         if x_bar is None:
             x_bar, u_bar = initial_guess(x)
-            x_bar, u_bar = refine_guess(x, goal, x_bar, u_bar, obstacles, room=room)
+            x_bar, u_bar = refine_guess(x, goal, x_bar, u_bar, obstacles, room=room, v_prev=v_prev)
         start_time = time.perf_counter()
-        u_opt, x_opt = solve_mpc(x, goal, x_bar, u_bar, obstacles, room=room)
+        u_opt, x_opt = solve_mpc(x, goal, x_bar, u_bar, obstacles, room=room, v_prev=v_prev)
         solve_times.append(time.perf_counter() - start_time)
         if u_opt is None:
             break
         new_x = step(x, u_opt[:, 0])
+        v_prev = u_opt[0, 0]
         length += np.linalg.norm(new_x[:2] - x[:2])
         x = new_x
         x_bar, u_bar = shift(x_opt, u_opt)
