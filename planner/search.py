@@ -1,7 +1,10 @@
 from collections import deque
 import os
+import time
 
 import numpy as np
+from model import step, DT
+from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import R, R_D, STAGES, point_polygon_distance
 
 CELL = 0.1
@@ -97,6 +100,80 @@ def search_point_robot(scenario):
     return found, length, explored_percent, legs, np.array(positions)
 
 
+def follow_point(path_xy, p, lookahead):
+    distances = np.linalg.norm(path_xy - p, axis=1)
+    closest = int(np.argmin(distances))
+    for k in range(len(path_xy) - 1, closest - 1, -1):
+        if distances[k] <= lookahead:
+            return path_xy[k]
+    return path_xy[closest]
+
+
+def direction_changes(vs):
+    vs = np.array(vs)
+    signs = np.sign(vs[np.abs(vs) > 5e-4])
+    return int(np.sum(signs[1:] != signs[:-1]))
+
+
+def wall_distance(p, room):
+    xmin, xmax, ymin, ymax = room
+    return min(p[0] - xmin, xmax - p[0], p[1] - ymin, ymax - p[1])
+
+
+def search_with_mpc(scenario, lookahead=1.0, reach=0.3, t_max=120.0):
+    X, Y, free = make_grid(scenario)
+    explored = np.zeros_like(free)
+    obstacles = scenario["obstacles"]
+    room = scenario["room"]
+    target = np.array(scenario["target"])
+    x = np.array(scenario["start"], dtype=float)
+    mark_explored(X, Y, explored, x[:2])
+    path = None
+    x_bar = u_bar = None
+    found = False
+    legs = 0
+    length = 0.0
+    closest_obstacle = min(point_polygon_distance(x[:2], obstacle) for obstacle in obstacles)
+    closest_wall = wall_distance(x[:2], room)
+    vs, solve_times, states = [], [], [x.copy()]
+
+    t = 0
+    while t < int(round(t_max / DT)):
+        p = x[:2]
+        if np.linalg.norm(p - target) <= R_D:
+            found = True
+            break
+        if path is None or np.linalg.norm(p - path[-1]) <= reach:
+            cells = nearest_frontier_path(free, cell_of(p, scenario), frontier(free, explored))
+            if cells is None:
+                break
+            path = np.array([(X[cell], Y[cell]) for cell in cells])
+            legs += 1
+        goal = follow_point(path, p, lookahead)
+        if x_bar is None:
+            x_bar, u_bar = initial_guess(x)
+            x_bar, u_bar = refine_guess(x, goal, x_bar, u_bar, obstacles, room=room)
+        start_time = time.perf_counter()
+        u_opt, x_opt = solve_mpc(x, goal, x_bar, u_bar, obstacles, room=room)
+        solve_times.append(time.perf_counter() - start_time)
+        if u_opt is None:
+            break
+        new_x = step(x, u_opt[:, 0])
+        length += np.linalg.norm(new_x[:2] - x[:2])
+        x = new_x
+        x_bar, u_bar = shift(x_opt, u_opt)
+        mark_explored(X, Y, explored, x[:2])
+        closest_obstacle = min(closest_obstacle,
+                               min(point_polygon_distance(x[:2], obstacle) for obstacle in obstacles))
+        closest_wall = min(closest_wall, wall_distance(x[:2], room))
+        vs.append(u_opt[0, 0])
+        states.append(x.copy())
+        t += 1
+
+    return (found, t * DT, length, legs, closest_obstacle, closest_wall, direction_changes(vs),
+            np.mean(solve_times), np.max(solve_times), np.array(states))
+
+
 def print_start_of_seed0():
     scenario = STAGES["stage4"](0)
     X, Y, free = make_grid(scenario)
@@ -157,7 +234,54 @@ def plot_search(scenario, X, Y, free, start_frontier, positions, filename):
     print(f"plot saved to {path}")
 
 
+def print_mpc_table():
+    print("\nMPC follows the frontier path")
+    print("seed  found  time [s]  length [m]  legs  dir. changes  closest obstacle [m]  closest wall [m]"
+          "  solve mean / max [ms]")
+    times = []
+    all_solve_means = []
+    all_solve_maxes = []
+    states_of_seed = {}
+    for seed in range(10):
+        (found, duration, length, legs, closest_obstacle, closest_wall, changes,
+         solve_mean, solve_max, states) = search_with_mpc(STAGES["stage4"](seed))
+        states_of_seed[seed] = states
+        times.append(duration)
+        all_solve_means.append(solve_mean)
+        all_solve_maxes.append(solve_max)
+        print(f"{seed:4d}  {str(found):5s}  {duration:8.1f}  {length:10.1f}  {legs:4d}  {changes:12d}"
+              f"  {closest_obstacle:19.3f}  {closest_wall:16.3f}  {1000 * solve_mean:9.1f} / {1000 * solve_max:5.1f}")
+    print(f"mean time: {np.mean(times):.1f} s, solve mean {1000 * np.mean(all_solve_means):.1f} ms, "
+          f"max {1000 * np.max(all_solve_maxes):.1f} ms")
+    return states_of_seed[0]
+
+
+def plot_mpc_search(scenario, states, filename):
+    import matplotlib.pyplot as plt
+
+    xmin, xmax, ymin, ymax = scenario["room"]
+    plt.figure(figsize=(7, 7))
+    for obstacle in scenario["obstacles"]:
+        plt.fill(*obstacle.vertices.T, color="red", alpha=0.5)
+    plt.plot([xmin, xmax, xmax, xmin, xmin], [ymin, ymin, ymax, ymax, ymin], "k-")
+    plt.plot(states[:, 0], states[:, 1], "b-", label="driven path of P")
+    plt.plot(*scenario["start"][:2], "go", markersize=10, label="start")
+    plt.plot(*scenario["target"], "r*", markersize=15, label="target")
+    angles = np.linspace(0, 2 * np.pi, 100)
+    end = states[-1]
+    plt.plot(end[0] + R_D * np.cos(angles), end[1] + R_D * np.sin(angles), "b--", label="R_D at the end")
+    plt.axis("equal"); plt.grid(True); plt.legend(loc="upper right")
+    plt.xlabel("x [m]"); plt.ylabel("y [m]")
+    plt.title(f"{scenario['name']}: MPC follows the nearest-frontier path")
+    path = os.path.expanduser(filename)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    plt.savefig(path, dpi=120)
+    print(f"plot saved to {path}")
+
+
 if __name__ == "__main__":
     scenario, X, Y, free, start_frontier = print_start_of_seed0()
     positions = print_search_table()
     plot_search(scenario, X, Y, free, start_frontier, positions, "~/pdm_runs/search_stage4_seed0.png")
+    states = print_mpc_table()
+    plot_mpc_search(scenario, states, "~/pdm_runs/search_mpc_stage4_seed0.png")

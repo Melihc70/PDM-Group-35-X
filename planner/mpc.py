@@ -1,7 +1,7 @@
 """MPC for the kinematic bicycle, WITH convex polygon obstacles (stages 1-3).
 
 Follows Algorithm 1 of the preliminary report (Appendix B), lines 7-28,
-with the obstacle constraints (lines 19-20) but without the position box (line 21).
+with the obstacle constraints (lines 19-20), and the position box (line 21) as soft room walls when room is given.
 
 At every step the nonlinear model is linearised around a guess trajectory
 (x_bar, u_bar), so the MPC problem is a QP (quadratic cost, linear constraints).
@@ -61,13 +61,13 @@ def initial_guess(x0):
     return x_bar, u_bar
 
 
-def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10):
+def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10, room=None):
     """Before the car moves: solve the MPC a few times from the same state, each time linearising
     around the previous plan (sequential convex programming, L03 p90), so the first plan is not
     limited by a poor initial guess (the trust region allows only 5 deg per solve).
     Returns the improved guess x_bar, u_bar."""
     for _ in range(iterations):
-        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, r)
+        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, r, room)
         if u_opt is None:
             break
         x_bar, u_bar = x_opt, u_opt.copy()
@@ -197,8 +197,8 @@ def _build(n_obstacles):
     return problem, x, u, par
 
 
-def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R):
-    """Solve the MPC problem once (Algorithm 1 lines 11-21, without the position box).
+def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None):
+    """Solve the MPC problem once (Algorithm 1 lines 11-21; the position box only when room is given).
 
     x0     : current state [x, y, theta]
     goal   : goal position B = [x_B, y_B]
@@ -207,9 +207,15 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R):
     r      : radius of the disc around the car; obstacles are inflated by it
     Returns the optimal inputs u (2 x N) and predicted states x (3 x N+1).
     """
-    if len(obstacles) not in _PROBLEMS:
-        _PROBLEMS[len(obstacles)] = _build(len(obstacles))          # first call: build + compile once
-    problem, x, u, par = _PROBLEMS[len(obstacles)]
+    walls = []
+    if room is not None:
+        xmin, xmax, ymin, ymax = room
+        walls = [((1.0, 0.0), xmin + r), ((-1.0, 0.0), -xmax + r),
+                 ((0.0, 1.0), ymin + r), ((0.0, -1.0), -ymax + r)]
+    n_slots = len(obstacles) + len(walls)
+    if n_slots not in _PROBLEMS:
+        _PROBLEMS[n_slots] = _build(n_slots)          # first call: build + compile once
+    problem, x, u, par = _PROBLEMS[n_slots]
 
     # Fill in this step's numbers
     par['x0'].value = np.asarray(x0, dtype=float)
@@ -229,6 +235,9 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R):
         else:                                                       # other convex polygons: closest-point lines
             normal, bound = _obstacle_lines(x0, x_bar, poly, r)
         par['normal'][i].value, par['bound'][i].value = normal, bound
+    for i, (wall_normal, wall_bound) in enumerate(walls, start=len(obstacles)):
+        par['normal'][i].value = np.tile(wall_normal, (N, 1))
+        par['bound'][i].value = np.full(N, wall_bound)
 
     # QP, so any QP solver works. We name Clarabel explicitly: otherwise CVXPY picks Gurobi (installed),
     # whose free pip licence refuses quadratic problems with more than 200 variables (ours has ~350 after CVXPY's reformulation).
