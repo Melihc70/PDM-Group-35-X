@@ -3,14 +3,20 @@
 Every DT seconds:  read the car state from /car/odom  ->  MPC decides (v, delta)
                    ->  send (v, omega) on /car/cmd_vel
 The room (start, goal, obstacles) comes from scenarios.py, the same file the Gazebo world is generated from.
+Stages 1-3 (goal mode): drive to the fixed goal; the run ends REACHED, STALLED or TIMEOUT.
+Stage 4 (search mode): the target is hidden; the node runs the same frontier search as search_with_mpc in search.py
+(grid, BFS legs to the nearest frontier, follow_point, room walls in the MPC); the run ends FOUND, NO FRONTIER,
+STALLED or TIMEOUT.
 ROS parameters: scenario (default "stage1"), seed (default 0, only used for stage3 / stage4),
                 compensate_delay (default true, see predict_state).
 Metrics: completion time, uptime, computation time, closest distance to an obstacle,
-age of the state the MPC works from. The driven path is saved to ~/pdm_runs/<scenario>_gazebo.csv.
+age of the state the MPC works from; in search mode also legs, driven length, explored % and closest distance to a wall.
+The driven path is saved to ~/pdm_runs/<scenario>_gazebo.csv; in search mode also a plot ~/pdm_runs/<scenario>_gazebo.png.
 """
 import math
 import os
 import time
+import matplotlib
 import numpy as np
 import rclpy
 from rclpy.node import Node
@@ -19,6 +25,10 @@ from geometry_msgs.msg import Twist
 from model import step, L, DT
 from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import STAGES, R, R_D, GOAL_TOL, point_polygon_distance
+from search import (make_grid, cell_of, mark_explored, frontier, nearest_frontier_path, follow_point,
+                    wall_distance, plot_search, LOOKAHEAD, REACH, T_MAX)
+
+matplotlib.use("Agg")
 
 # Uptime: a step is "uptime" if the car's detection disc (radius R_D) covers at least one new grid cell.
 # Placeholder metric until the team decides the explored-space grid.
@@ -43,8 +53,19 @@ class Controller(Node):
             scenario = STAGES[name]()
         else:
             scenario = STAGES[name](seed=seed)                    # stage3 / stage4: random room from the seed
+        self.scenario = scenario
         self.goal = np.array(scenario['goal'], dtype=float)
         self.obstacles = scenario['obstacles']
+        self.search_mode = 'target' in scenario
+        self.room = None
+        if self.search_mode:
+            self.target = np.array(scenario['target'], dtype=float)
+            self.room = scenario['room']
+            self.X, self.Y, self.free = make_grid(scenario)
+            self.explored = np.zeros_like(self.free)
+            self.start_frontier = None
+            self.path = None
+            self.legs = 0
         self.get_logger().info(f"scenario {scenario['name']}: goal {scenario['goal']}, "
                                f"{len(self.obstacles)} obstacle(s), delay compensation {self.compensate}")
 
@@ -71,6 +92,8 @@ class Controller(Node):
         self.direction_changes = 0   # how often v changed sign (forward <-> reverse)
         self.skipped = 0             # timer ticks skipped because no new state had arrived
         self.recent = []             # positions P of the last STALL_TICKS logged ticks (stall detection)
+        self.positions = []
+        self.wall_min = math.inf
         self.done = False
 
         # ---- driven path, one row per tick, saved outside the repo ----
@@ -118,6 +141,9 @@ class Controller(Node):
                 self.direction_changes += 1
             self.last_sign = sign
         self.update_uptime(x0[0], x0[1])
+        self.positions.append(x0[:2].copy())
+        if self.room is not None:
+            self.wall_min = min(self.wall_min, wall_distance(x0[:2], self.room))
         t = self.now() - self.t_start                    # CSV: time since A, measured state, input sent
         self.csv.write(f'{t:.3f},{x0[0]:.4f},{x0[1]:.4f},{x0[2]:.4f},{v:.4f},{delta:.4f}\n')
         self.csv.flush()                                 # keep the file complete even after Ctrl+C
@@ -140,7 +166,7 @@ class Controller(Node):
             self.visited |= new
 
     def report(self, result):
-        """result: 'REACHED' or 'STALLED'."""
+        """result: 'REACHED' / 'FOUND', 'STALLED', 'TIMEOUT' or 'NO FRONTIER'."""
         t_complete = self.now() - self.t_start
         uptime = self.uptime_steps * DT
         total, n = sum(self.solve_times), len(self.solve_times)
@@ -158,7 +184,40 @@ class Controller(Node):
             f'solve time              : mean {1e3 * np.mean(self.solve_times):.0f} ms, '
             f'max {1e3 * np.max(self.solve_times):.0f} ms, '
             f'{sum(t > DT for t in self.solve_times)} of {n} ticks longer than DT\n'
+            + self.search_report() +
             '======================')
+
+    def search_report(self):
+        if not self.search_mode:
+            return ''
+        positions = np.array(self.positions)
+        length = np.sum(np.linalg.norm(np.diff(positions, axis=0), axis=1))
+        explored_percent = 100 * (self.explored & self.free).sum() / self.free.sum()
+        safe = 'OK' if self.wall_min >= R else f'COLLISION RISK, < R = {R} m'
+        return (f'legs                    : {self.legs}\n'
+                f'driven length           : {length:6.2f} m\n'
+                f'explored                : {explored_percent:.0f} % of the free cells\n'
+                f'closest distance to a wall: {self.wall_min:.3f} m ({safe})\n')
+
+    def finish(self, x0, result):
+        self.send(0.0, 0.0)
+        self.log_tick(x0, 0.0, 0.0)
+        self.report(result)
+        self.done = True
+        if self.search_mode:
+            plot_search(self.scenario, self.X, self.Y, self.free, self.start_frontier, np.array(self.positions),
+                        f"~/pdm_runs/{self.scenario['name']}_gazebo.png",
+                        f"{self.scenario['name']} in Gazebo: {result}, explored area shaded")
+
+    def search_goal(self, x0):
+        p = x0[:2]
+        if self.path is None or np.linalg.norm(p - self.path[-1]) <= REACH:
+            cells = nearest_frontier_path(self.free, cell_of(p, self.scenario), frontier(self.free, self.explored))
+            if cells is None:
+                return None
+            self.path = np.array([(self.X[cell], self.Y[cell]) for cell in cells])
+            self.legs += 1
+        return follow_point(self.path, p, LOOKAHEAD)
 
     def on_timer(self):
         """One control step: read state -> goal check -> delay compensation -> solve -> send -> log."""
@@ -174,20 +233,34 @@ class Controller(Node):
         if self.t_start is None:                         # first step = the car is at A
             self.t_start = self.now()
 
-        if np.linalg.norm(x0[:2] - self.goal) <= GOAL_TOL:   # reached B
-            self.send(0.0, 0.0)
-            self.log_tick(x0, 0.0, 0.0)
-            self.report('REACHED')
-            self.done = True
+        if self.search_mode:
+            mark_explored(self.X, self.Y, self.explored, x0[:2])
+            if self.start_frontier is None:
+                self.start_frontier = frontier(self.free, self.explored)
+            if np.linalg.norm(x0[:2] - self.target) <= R_D:
+                self.finish(x0, 'FOUND')
+                return
+        elif np.linalg.norm(x0[:2] - self.goal) <= GOAL_TOL:   # reached B
+            self.finish(x0, 'REACHED')
             return
 
         if self.stalled(x0):                             # not at B and has not moved for STALL_TIME
-            self.send(0.0, 0.0)
-            self.log_tick(x0, 0.0, 0.0)
             self.get_logger().warn(f'STALLED: P moved less than {STALL_DIST} m in the last {STALL_TIME} s, stopping')
-            self.report('STALLED')
-            self.done = True
+            self.finish(x0, 'STALLED')
             return
+
+        if self.now() - self.t_start > T_MAX:
+            self.get_logger().warn(f'TIMEOUT: no result after {T_MAX:.0f} s, stopping')
+            self.finish(x0, 'TIMEOUT')
+            return
+
+        goal = self.goal
+        if self.search_mode:
+            goal = self.search_goal(x0)
+            if goal is None:
+                self.get_logger().warn('NO FRONTIER: nothing reachable is left to explore, stopping')
+                self.finish(x0, 'NO FRONTIER')
+                return
 
         if self.x_bar is None:                           # no guess yet: the car stands still (start, or after a failed solve)
             # This tick only builds and refines the first guess (~50-150 ms, once) and sends nothing.
@@ -195,7 +268,7 @@ class Controller(Node):
             # last_stamp = None: the next tick may solve on this same state without being skipped,
             # since no command was sent here that a second solve could overwrite.
             self.x_bar, self.u_bar = initial_guess(x0)
-            self.x_bar, self.u_bar = refine_guess(x0, self.goal, self.x_bar, self.u_bar, self.obstacles)
+            self.x_bar, self.u_bar = refine_guess(x0, goal, self.x_bar, self.u_bar, self.obstacles, room=self.room)
             self.last_stamp = None
             return
 
@@ -204,7 +277,7 @@ class Controller(Node):
         x_plan = self.predict_state(x0, age) if self.compensate else x0
 
         t0 = time.perf_counter()
-        u_opt, x_opt = solve_mpc(x_plan, self.goal, self.x_bar, self.u_bar, self.obstacles)
+        u_opt, x_opt = solve_mpc(x_plan, goal, self.x_bar, self.u_bar, self.obstacles, room=self.room)
         self.solve_times.append(time.perf_counter() - t0)
 
         if u_opt is None:

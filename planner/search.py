@@ -8,6 +8,9 @@ from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import R, R_D, STAGES, point_polygon_distance
 
 CELL = 0.1
+LOOKAHEAD = 1.0
+REACH = 0.3
+T_MAX = 120.0
 NEIGHBOURS = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
 
@@ -120,7 +123,7 @@ def wall_distance(p, room):
     return min(p[0] - xmin, xmax - p[0], p[1] - ymin, ymax - p[1])
 
 
-def search_with_mpc(scenario, lookahead=1.0, reach=0.3, t_max=120.0):
+def search_with_mpc(scenario, lookahead=LOOKAHEAD, reach=REACH, t_max=T_MAX):
     X, Y, free = make_grid(scenario)
     explored = np.zeros_like(free)
     obstacles = scenario["obstacles"]
@@ -204,7 +207,7 @@ def print_search_table():
     return positions_of_seed[0]
 
 
-def plot_search(scenario, X, Y, free, start_frontier, positions, filename):
+def plot_search(scenario, X, Y, free, start_frontier, positions, filename, title):
     import matplotlib.pyplot as plt
 
     explored = np.zeros_like(free)
@@ -227,7 +230,7 @@ def plot_search(scenario, X, Y, free, start_frontier, positions, filename):
     plt.plot(end[0] + R_D * np.cos(angles), end[1] + R_D * np.sin(angles), "b--", label="R_D at the end")
     plt.axis("equal"); plt.grid(True); plt.legend(loc="upper right")
     plt.xlabel("x [m]"); plt.ylabel("y [m]")
-    plt.title(f"{scenario['name']}: nearest-frontier search (point robot), explored area shaded")
+    plt.title(title)
     path = os.path.expanduser(filename)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     plt.savefig(path, dpi=120)
@@ -282,6 +285,7 @@ def plot_mpc_search(scenario, states, filename):
 if __name__ == "__main__":
     scenario, X, Y, free, start_frontier = print_start_of_seed0()
     positions = print_search_table()
-    plot_search(scenario, X, Y, free, start_frontier, positions, "~/pdm_runs/search_stage4_seed0.png")
+    plot_search(scenario, X, Y, free, start_frontier, positions, "~/pdm_runs/search_stage4_seed0.png",
+                f"{scenario['name']}: nearest-frontier search (point robot), explored area shaded")
     states = print_mpc_table()
     plot_mpc_search(scenario, states, "~/pdm_runs/search_mpc_stage4_seed0.png")

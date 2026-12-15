@@ -52,8 +52,12 @@ At the goal the node prints a run report (completion time, solve times, state ag
 closest distance to an obstacle). The driven path is saved to `~/pdm_runs/<scenario>_gazebo.csv` (outside the repo).
 
 Stage 2 example: open `worlds/stage2.world` and use `-p scenario:=stage2`.
-Stage 3 / 4 currently stop with a `ValueError`: the obstacle method used now only supports axis-aligned rectangles,
-until the team picks the obstacle method for general polygons.
+
+Stage 4 (frontier search for the hidden target; report with legs, driven length, explored %, plot `~/pdm_runs/stage4_seed0_gazebo.png`):
+```bash
+ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage4_seed0.world
+python planner/controller_node.py --ros-args -p scenario:=stage4 -p seed:=0 -p use_sim_time:=true
+```
 
 Offline test (no Gazebo): `python planner/test_mpc.py`.
 
