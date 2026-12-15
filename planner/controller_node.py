@@ -25,7 +25,7 @@ from geometry_msgs.msg import Twist
 from model import step, L, DT
 from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import STAGES, R, R_D, GOAL_TOL, point_polygon_distance
-from search import (make_grid, cell_of, mark_explored, frontier, nearest_frontier_path, follow_point,
+from search import (make_grid, mark_explored, frontier, choose_route, follow_point,
                     wall_distance, plot_search, LOOKAHEAD, REACH, T_MAX)
 
 matplotlib.use("Agg")
@@ -212,7 +212,7 @@ class Controller(Node):
     def search_goal(self, x0):
         p = x0[:2]
         if self.path is None or np.linalg.norm(p - self.path[-1]) <= REACH:
-            cells = nearest_frontier_path(self.free, cell_of(p, self.scenario), frontier(self.free, self.explored))
+            cells = choose_route(self.free, self.explored, self.X, self.Y, x0, self.scenario, REACH)
             if cells is None:
                 return None
             self.path = np.array([(self.X[cell], self.Y[cell]) for cell in cells])

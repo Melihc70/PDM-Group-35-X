@@ -9,7 +9,8 @@ from scenarios import R, R_D, STAGES, point_polygon_distance
 
 CELL = 0.1
 LOOKAHEAD = 1.0
-REACH = 0.3
+REACH = 1.0
+TURN_COST = 2.0
 T_MAX = 120.0
 NEIGHBOURS = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
@@ -69,6 +70,50 @@ def nearest_frontier_path(free, start_cell, F):
                 came_from[neighbour] = cell
                 queue.append(neighbour)
     return None
+
+
+def best_frontier_path(free, start_cell, F, X, Y, p, heading, min_distance):
+    nx, ny = free.shape
+    came_from = {start_cell: None}
+    steps = {start_cell: 0}
+    queue = deque([start_cell])
+    nose = np.array([np.cos(heading), np.sin(heading)])
+    best_cell = None
+    best_score = np.inf
+    while queue:
+        cell = queue.popleft()
+        if F[cell]:
+            direction = np.array([X[cell] - p[0], Y[cell] - p[1]])
+            distance = np.linalg.norm(direction)
+            if distance >= min_distance:
+                cos_angle = nose @ direction / distance
+                score = steps[cell] * CELL + TURN_COST * (1 - cos_angle) / 2
+                if score < best_score - 1e-12:
+                    best_cell, best_score = cell, score
+        for di, dj in NEIGHBOURS:
+            neighbour = (cell[0] + di, cell[1] + dj)
+            inside = 0 <= neighbour[0] < nx and 0 <= neighbour[1] < ny
+            if inside and free[neighbour] and neighbour not in came_from:
+                came_from[neighbour] = cell
+                steps[neighbour] = steps[cell] + 1
+                queue.append(neighbour)
+    if best_cell is None:
+        return None
+    path = []
+    cell = best_cell
+    while cell is not None:
+        path.append(cell)
+        cell = came_from[cell]
+    return path[::-1]
+
+
+def choose_route(free, explored, X, Y, x, scenario, reach):
+    start_cell = cell_of(x[:2], scenario)
+    F = frontier(free, explored)
+    cells = best_frontier_path(free, start_cell, F, X, Y, x[:2], heading=x[2], min_distance=reach + 0.05)
+    if cells is None:
+        cells = nearest_frontier_path(free, start_cell, F)
+    return cells
 
 
 def search_point_robot(scenario):
@@ -148,7 +193,7 @@ def search_with_mpc(scenario, lookahead=LOOKAHEAD, reach=REACH, t_max=T_MAX):
             found = True
             break
         if path is None or np.linalg.norm(p - path[-1]) <= reach:
-            cells = nearest_frontier_path(free, cell_of(p, scenario), frontier(free, explored))
+            cells = choose_route(free, explored, X, Y, x, scenario, reach)
             if cells is None:
                 break
             path = np.array([(X[cell], Y[cell]) for cell in cells])
