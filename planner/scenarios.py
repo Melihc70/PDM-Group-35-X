@@ -4,7 +4,6 @@ from obstacles import Polygon, rectangle, point_polygon_distance, polygon_distan
 R = 0.40
 R_D = 1.5
 GOAL_TOL = 0.2
-CORNERS = [(1, 1, np.pi / 4), (9, 1, 3 * np.pi / 4), (9, 9, -3 * np.pi / 4), (1, 9, -np.pi / 4)]
 
 
 # ---- random rooms ----
@@ -29,9 +28,14 @@ def random_obstacles(rng, n_obstacles, low, high, allowed, r=R):
     return obstacles, circles
 
 
-def search_room(seed, starts, n_obstacles=6, r=R):
+def corners(size):
+    far = size - 1
+    return [(1, 1, np.pi / 4), (far, 1, 3 * np.pi / 4), (far, far, -3 * np.pi / 4), (1, far, -np.pi / 4)]
+
+
+def search_room(seed, starts, size=10, n_obstacles=6, r=R):
     rng = np.random.default_rng(seed)
-    room = (0, 10, 0, 10)
+    room = (0, size, 0, size)
     xmin, xmax, ymin, ymax = room
 
     def allowed(c, rho):
@@ -96,19 +100,28 @@ def stage5():
 
 
 def stage6(seed=0, n_cars=4):
-    obstacles, room, target = search_room(seed, CORNERS)
+    starts = corners(10)
+    obstacles, room, target = search_room(seed, starts)
     name = f"stage6_seed{seed}" if n_cars == 4 else f"stage6_seed{seed}_{n_cars}cars"
-    return {"name": name, "obstacles": obstacles, "starts": CORNERS[:n_cars], "room": room, "target": target}
+    return {"name": name, "obstacles": obstacles, "starts": starts[:n_cars], "room": room, "target": target}
+
+
+def large(seed=0, n_cars=4):
+    starts = corners(20)
+    obstacles, room, target = search_room(seed, starts, size=20, n_obstacles=30)
+    name = f"large_seed{seed}" if n_cars == 4 else f"large_seed{seed}_{n_cars}cars"
+    return {"name": name, "obstacles": obstacles, "starts": starts[:n_cars], "room": room, "target": target,
+            "t_max": 300.0}
 
 
 STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3, "stage4": stage4, "stage5": stage5,
-          "stage6": stage6}
-SEEDED = ("stage3", "stage4", "stage6")
+          "stage6": stage6, "large": large}
+SEEDED = ("stage3", "stage4", "stage6", "large")
 
 
 def make_scenario(name, seed=0, n_cars=4):
-    if name == "stage6":
-        return stage6(seed, n_cars)
+    if name in ("stage6", "large"):
+        return STAGES[name](seed, n_cars)
     if name in SEEDED:
         return STAGES[name](seed)
     return STAGES[name]()

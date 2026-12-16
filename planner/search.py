@@ -22,12 +22,13 @@ def make_grid(scenario):
     ys = ymin + CELL * (np.arange(ny) + 0.5)
     X, Y = np.meshgrid(xs, ys, indexing="ij")
     free = (X - xmin >= R) & (xmax - X >= R) & (Y - ymin >= R) & (ymax - Y >= R)
-    for i in range(nx):
-        for j in range(ny):
-            if free[i, j]:
-                centre = (X[i, j], Y[i, j])
-                free[i, j] = all(point_polygon_distance(centre, obstacle) >= R
-                                 for obstacle in scenario["obstacles"])
+    for obstacle in scenario["obstacles"]:
+        low = obstacle.vertices.min(axis=0) - R
+        high = obstacle.vertices.max(axis=0) + R
+        near = free & (X >= low[0]) & (X <= high[0]) & (Y >= low[1]) & (Y <= high[1])
+        for i, j in zip(*np.nonzero(near)):
+            if point_polygon_distance((X[i, j], Y[i, j]), obstacle) < R:
+                free[i, j] = False
     return X, Y, free
 
 
@@ -87,6 +88,8 @@ def best_frontier_path(free, start_cell, F, X, Y, p, heading, min_distance):
     best_score = np.inf
     while queue:
         cell = queue.popleft()
+        if steps[cell] * CELL >= best_score:
+            break
         if F[cell]:
             direction = np.array([X[cell] - p[0], Y[cell] - p[1]])
             distance = np.linalg.norm(direction)

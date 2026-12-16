@@ -21,6 +21,7 @@ The project is built in stages; every stage still runs:
 | 4 | one car searches a closed room for a hidden target (frontier exploration) | `stage4_seed<seed>.world` | yes |
 | 5 | two cars on crossing paths, robot-robot constraint (distributed MPC) | `stage5.world` | - |
 | 6 | four cars search the room together | `stage6_seed<seed>.world` | yes |
+| large | like stage 6, but a 20 x 20 m room with 30 obstacles (time limit 300 s) | `large_seed<seed>.world` | yes |
 
 Baseline: every search stage can also run with a random walk instead of frontier exploration (`explore` parameter):
 the car drives to a random reachable point, then to the next one, without using the explored map.
@@ -53,8 +54,9 @@ pixi shell          # in every terminal
 <h2>Offline (no Gazebo)</h2>
 ```bash
 python planner/simulate.py              # all stages (a few minutes)
-python planner/simulate.py stage4       # one part: stage1-3, stage4, stage5, stage6 or baseline
+python planner/simulate.py stage4       # one part: stage1-3, stage4, stage5, stage6, baseline or large
 python planner/simulate.py baseline     # random walk vs frontier, 1 and 4 cars, same stage 6 rooms
+python planner/simulate.py large        # the same comparison in the large rooms (about 30-40 minutes)
 python planner/scenarios.py             # clearance checks of every room
 python planner/model.py                 # model check (turning circle, linearisation)
 ```
@@ -78,12 +80,13 @@ python planner/controller_node.py --ros-args -p scenario:=stage4 -p seed:=0 -p u
 | 4 | `stage4_seed0.world` | `-p scenario:=stage4 -p seed:=0` |
 | 5 | `stage5.world` | `-p scenario:=stage5` |
 | 6 | `stage6_seed0.world` | `-p scenario:=stage6 -p seed:=0` |
+| large | `large_seed0.world` | `-p scenario:=large -p seed:=0` (scroll out once to see the whole room) |
 
 Always add `-p use_sim_time:=true`. Other parameters:
 - `avoid` (default `true`): robot-robot constraint between the cars; `false` to compare (stage 5).
 - `compensate_delay` (default `true`): start the MPC from the state predicted for the moment the new command takes effect; `false` to compare.
 - `explore` (default `frontier`): `random` for the random-walk baseline (stages 4 and 6).
-- `cars` (default `4`, stage 6 only): number of cars. The world must have the same number of cars:
+- `cars` (default `4`, stage 6 and large only): number of cars. The world must have the same number of cars:
   `python worlds/make_world.py stage6 <seed> <cars>` writes `worlds/stage6_seed<seed>_<cars>cars.world`.
 
 Compare the algorithms in the same room, e.g. stage 6 seed 3:
@@ -94,7 +97,7 @@ python planner/controller_node.py --ros-args -p scenario:=stage6 -p seed:=3 -p c
 ```
 The same world with `-p explore:=frontier` gives MPC + frontier; `stage6_seed3.world` without `cars` gives the four-car runs.
 
-Another seed (stages 3, 4 and 6): generate its world first, then use the same seed in terminal 2:
+Another seed (stages 3, 4, 6 and large): generate its world first, then use the same seed in terminal 2:
 ```bash
 python worlds/make_world.py stage6 3    # -> worlds/stage6_seed3.world
 ```

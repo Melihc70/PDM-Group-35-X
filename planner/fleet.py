@@ -1,10 +1,12 @@
 import numpy as np
 from mpc import N, initial_guess, refine_guess, solve_mpc, shift
 from scenarios import R_D, GOAL_TOL
+from obstacles import point_polygon_distance
 from search import make_grid, mark_explored, choose_route, random_route, follow_point, REACH
 
 GOAL_T_MAX = 30.0
 SEARCH_T_MAX = 120.0
+MPC_OBSTACLES = 6
 STALL_TICKS = 20
 STALL_DISTANCE = 0.05
 BACKUP_TICKS = 10
@@ -41,7 +43,7 @@ class Fleet:
             self.X, self.Y, self.free = make_grid(scenario)
             self.explored = np.zeros_like(self.free)
             self.routes = [None for _ in self.cars]
-            self.t_max = SEARCH_T_MAX
+            self.t_max = scenario.get("t_max", SEARCH_T_MAX)
         else:
             self.goals = [np.array(goal, dtype=float) for goal in scenario["goals"]]
             self.t_max = GOAL_T_MAX
@@ -108,6 +110,12 @@ class Fleet:
             self.legs[i] += 1
         return follow_point(self.routes[i], p)
 
+    def nearest_obstacles(self, x):
+        if len(self.obstacles) <= MPC_OBSTACLES:
+            return self.obstacles
+        distances = [point_polygon_distance(x[:2], obstacle) for obstacle in self.obstacles]
+        return [self.obstacles[k] for k in np.argsort(distances)[:MPC_OBSTACLES]]
+
     def other_plans(self, i, plans):
         if not self.avoid:
             return []
@@ -118,7 +126,8 @@ class Fleet:
         self.x_bars, self.u_bars = [], []
         for i in self.cars:
             x_bar, u_bar = initial_guess(x_plans[i])
-            x_bar, u_bar = refine_guess(x_plans[i], goals[i], x_bar, u_bar, self.obstacles, room=self.room,
+            obstacles = self.nearest_obstacles(x_plans[i])
+            x_bar, u_bar = refine_guess(x_plans[i], goals[i], x_bar, u_bar, obstacles, room=self.room,
                                         v_prev=self.commands[i][0], others=self.other_plans(i, standing))
             self.x_bars.append(x_bar)
             self.u_bars.append(u_bar)
@@ -130,8 +139,8 @@ class Fleet:
             if self.arrival[i] is not None:
                 self.commands[i] = np.zeros(2)
                 continue
-            u_opt, x_opt = solve_mpc(x_plans[i], goals[i], self.x_bars[i], self.u_bars[i], self.obstacles,
-                                     room=self.room, v_prev=self.commands[i][0],
+            u_opt, x_opt = solve_mpc(x_plans[i], goals[i], self.x_bars[i], self.u_bars[i],
+                                     self.nearest_obstacles(xs[i]), room=self.room, v_prev=self.commands[i][0],
                                      others=self.other_plans(i, shared_plans))
             if u_opt is None:
                 self.commands[i] = np.zeros(2)

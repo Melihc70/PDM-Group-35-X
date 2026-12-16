@@ -3,7 +3,7 @@ import time
 
 import numpy as np
 from model import step, DT
-from scenarios import make_scenario, stage6
+from scenarios import make_scenario, stage6, large
 from fleet import Fleet
 from search import search_point_robot
 from results import metrics, plot_run
@@ -135,7 +135,16 @@ def baseline():
             for seed in SEEDS])
 
 
-PARTS = {"stage1-3": stages_1_to_3, "stage4": stage_4, "stage5": stage_5, "stage6": stage_6, "baseline": baseline}
+def large_room():
+    for label, n_cars, explore in [("MPC + random walk", 1, "random"), ("MPC + frontier", 1, "frontier"),
+                                   ("DMPC + random walk", 4, "random"), ("DMPC + frontier", 4, "frontier")]:
+        table(f"{label}, {n_cars} car(s), large rooms (20 x 20 m, 30 obstacles)", [
+            (f"seed {seed}", large(seed, n_cars), {"explore": explore},
+             f"large_seed0_{n_cars}cars_{explore}_offline" if seed == 0 else None)
+            for seed in SEEDS])
+
+
+PARTS = {"stage1-3": stages_1_to_3, "stage4": stage_4, "stage5": stage_5, "stage6": stage_6, "baseline": baseline, "large": large_room}
 
 if __name__ == "__main__":
     for part in sys.argv[1:] or PARTS:
