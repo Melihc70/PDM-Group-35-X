@@ -45,7 +45,7 @@ def is_axis_aligned_rectangle(poly):
     return len(poly.vertices) == 4 and all(np.isclose(dx, 0) or np.isclose(dy, 0) for dx, dy in edges)
 
 
-def _obstacle_constraint(x_bar, poly, r):
+def _one_side(x_bar, poly, r):
     V = poly.vertices
     xmin, xmax = V[:, 0].min() - r, V[:, 0].max() + r
     ymin, ymax = V[:, 1].min() - r, V[:, 1].max() + r
@@ -76,7 +76,7 @@ def _closest_point(p, poly):
     return q, (p - q) / d
 
 
-def _obstacle_lines(x0, x_bar, poly, r):
+def _closest_point_lines(x0, x_bar, poly, r):
     p_now = np.asarray(x0[:2], dtype=float)
     q0, n0 = _closest_point(p_now, poly)
     normals, bounds = np.zeros((N, 2)), np.zeros(N)
@@ -158,13 +158,13 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None, v_prev=0.0, 
     for i, poly in enumerate(obstacles):
         if is_axis_aligned_rectangle(poly):
             normal, bound = np.zeros((N, 2)), np.full(N, -1000.0)
-            obs = _obstacle_constraint(x_bar, poly, r)
+            obs = _one_side(x_bar, poly, r)
             if obs is not None:
                 sgn, b, steps = obs
                 for k in steps:
                     normal[k - 1], bound[k - 1] = (0.0, sgn), b
         else:
-            normal, bound = _obstacle_lines(x0, x_bar, poly, r)
+            normal, bound = _closest_point_lines(x0, x_bar, poly, r)
         par['normal'][i].value, par['bound'][i].value = normal, bound
     for i, (wall_normal, wall_bound) in enumerate(walls, start=len(obstacles)):
         par['normal'][i].value = np.tile(wall_normal, (N, 1))

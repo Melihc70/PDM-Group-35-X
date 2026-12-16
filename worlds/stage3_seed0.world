@@ -37,7 +37,7 @@
     </model>
 
     <!-- Goal: flat green disc, visual only, so the car drives over it -->
-    <model name="goal">
+    <model name="goal0">
       <static>true</static>
       <pose>10 0 0.005 0 0 0</pose>
       <link name="link">
@@ -113,7 +113,7 @@
     </model>
 
     <!-- The car: 0.45 x 0.25 m, moves only in the plane -->
-    <model name="car">
+    <model name="car0">
       <pose>0 0 0.1 0 0 0</pose>
       <link name="base_link">
         <inertial>
@@ -131,9 +131,9 @@
           <material><ambient>1 0.85 0 1</ambient><diffuse>1 0.85 0 1</diffuse></material></visual>
       </link>
 
-      <!-- In: /car/cmd_vel (v, omega)   Out: /car/odom (x, y, heading of P) -->
+      <!-- In: /car0/cmd_vel (v, omega)   Out: /car0/odom (x, y, heading of P) -->
       <plugin name="planar_move" filename="libgazebo_ros_planar_move.so">
-        <ros><namespace>/car</namespace></ros>
+        <ros><namespace>/car0</namespace></ros>
         <update_rate>50</update_rate>
         <publish_rate>20</publish_rate>
         <publish_odom>true</publish_odom>

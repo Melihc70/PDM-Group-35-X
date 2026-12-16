@@ -33,6 +33,9 @@ def linearize(x_bar, u_bar, dt=DT, L=L):
 
 
 if __name__ == "__main__":
+    import os
+    import matplotlib
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     v, d = 0.5, np.deg2rad(20)
@@ -66,4 +69,7 @@ if __name__ == "__main__":
     plt.axis("equal"); plt.grid(True); plt.legend()
     plt.title(f"Circle test: v = {v} m/s, delta = 20 deg")
     plt.xlabel("x [m]"); plt.ylabel("y [m]")
-    plt.show()
+    path = os.path.expanduser("~/pdm_runs/model_circle.png")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    plt.savefig(path, dpi=120)
+    print(f"plot saved to {path}")

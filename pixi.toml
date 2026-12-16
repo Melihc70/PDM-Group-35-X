@@ -5,21 +5,16 @@ platforms = ["linux-64"]
 
 [dependencies]
 python = "3.12.*"
-# ROS 2 Humble + Gazebo Classic (same as the RSP environment)
 ros-humble-ros-base = "*"
 ros-humble-ros2cli = "*"
 ros-humble-rclpy = "*"
 ros-humble-geometry-msgs = "*"
 ros-humble-nav-msgs = "*"
 ros-humble-gazebo-ros-pkgs = "*"
-adwaita-icon-theme = "<40"   # GUI icon fix copied from the RSP environment
-# MPC
+adwaita-icon-theme = "<40"
 numpy = "*"
 matplotlib = "*"
 cvxpy = "*"
-
-[pypi-dependencies]
-gurobipy = "*"
 
 [activation.env]
 GAZEBO_SUPPRESS_EOL_WARNING = "1"

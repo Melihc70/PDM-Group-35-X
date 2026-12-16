@@ -1,26 +1,13 @@
 import numpy as np
-from obstacles import Polygon, rectangle, polygons_intersect
+from obstacles import Polygon, rectangle, point_polygon_distance, polygon_distance, wall_distance
 
 R = 0.40
 R_D = 1.5
 GOAL_TOL = 0.2
+CORNERS = [(1, 1, np.pi / 4), (9, 1, 3 * np.pi / 4), (9, 9, -3 * np.pi / 4), (1, 9, -np.pi / 4)]
 
 
-def stage1():
-    return {"name": "stage1",
-            "obstacles": [rectangle(3, 0, 1, 1)],
-            "start": (0, 0, 0),
-            "goal": (6, 0)}
-
-
-def stage2():
-    return {"name": "stage2",
-            "obstacles": [rectangle(2.5, 0.5, 1.0, 1.0),
-                          rectangle(5.5, -0.8, 0.8, 1.6),
-                          rectangle(8.5, 0.6, 1.2, 0.8)],
-            "start": (0, 0, 0),
-            "goal": (11, 0)}
-
+# ---- random rooms ----
 
 def random_obstacles(rng, n_obstacles, low, high, allowed, r=R):
     circles, obstacles = [], []
@@ -40,17 +27,6 @@ def random_obstacles(rng, n_obstacles, low, high, allowed, r=R):
         circles.append((c, rho))
         obstacles.append(Polygon(c + rho * np.column_stack([np.cos(angles), np.sin(angles)])))
     return obstacles, circles
-
-
-def stage3(seed=0, n_obstacles=6, r=R):
-    rng = np.random.default_rng(seed)
-    start, goal = (0, 0, 0), (10, 0)
-
-    def allowed(c, rho):
-        return all(np.linalg.norm(c - np.array(p)) - rho >= r for p in [start[:2], goal])
-
-    obstacles, _ = random_obstacles(rng, n_obstacles, [1.5, -3], [8.5, 3], allowed, r)
-    return {"name": f"stage3_seed{seed}", "obstacles": obstacles, "start": start, "goal": goal}
 
 
 def search_room(seed, starts, n_obstacles=6, r=R):
@@ -77,11 +53,39 @@ def search_room(seed, starts, n_obstacles=6, r=R):
     return obstacles, room, target
 
 
-def stage4(seed=0, n_obstacles=6, r=R):
+# ---- stages ----
+
+def stage1():
+    return {"name": "stage1",
+            "obstacles": [rectangle(3, 0, 1, 1)],
+            "starts": [(0, 0, 0)],
+            "goals": [(6, 0)]}
+
+
+def stage2():
+    return {"name": "stage2",
+            "obstacles": [rectangle(2.5, 0.5, 1.0, 1.0),
+                          rectangle(5.5, -0.8, 0.8, 1.6),
+                          rectangle(8.5, 0.6, 1.2, 0.8)],
+            "starts": [(0, 0, 0)],
+            "goals": [(11, 0)]}
+
+
+def stage3(seed=0):
+    rng = np.random.default_rng(seed)
+    start, goal = (0, 0, 0), (10, 0)
+
+    def allowed(c, rho):
+        return all(np.linalg.norm(c - np.array(p)) - rho >= R for p in [start[:2], goal])
+
+    obstacles, _ = random_obstacles(rng, 6, [1.5, -3], [8.5, 3], allowed)
+    return {"name": f"stage3_seed{seed}", "obstacles": obstacles, "starts": [start], "goals": [goal]}
+
+
+def stage4(seed=0):
     start = (1, 1, 0)
-    obstacles, room, target = search_room(seed, [start], n_obstacles, r)
-    return {"name": f"stage4_seed{seed}", "obstacles": obstacles, "start": start, "goal": target,
-            "room": room, "target": target, "detect_radius": R_D}
+    obstacles, room, target = search_room(seed, [start])
+    return {"name": f"stage4_seed{seed}", "obstacles": obstacles, "starts": [start], "room": room, "target": target}
 
 
 def stage5():
@@ -91,76 +95,56 @@ def stage5():
             "goals": [(8, 0), (4, 4)]}
 
 
-CORNERS = [(1, 1, np.pi / 4), (9, 1, 3 * np.pi / 4), (9, 9, -3 * np.pi / 4), (1, 9, -np.pi / 4)]
-
-
-def stage6(seed=0, n_cars=4, n_obstacles=6, r=R):
-    obstacles, room, target = search_room(seed, CORNERS, n_obstacles, r)
-    return {"name": f"stage6_seed{seed}", "obstacles": obstacles, "starts": CORNERS[:n_cars], "goals": [target],
-            "room": room, "target": target, "detect_radius": R_D}
+def stage6(seed=0, n_cars=4):
+    obstacles, room, target = search_room(seed, CORNERS)
+    return {"name": f"stage6_seed{seed}", "obstacles": obstacles, "starts": CORNERS[:n_cars], "room": room,
+            "target": target}
 
 
 STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3, "stage4": stage4, "stage5": stage5,
           "stage6": stage6}
+SEEDED = ("stage3", "stage4", "stage6")
+
+
+def make_scenario(name, seed=0):
+    if name in SEEDED:
+        return STAGES[name](seed)
+    return STAGES[name]()
 
 
 # ---- clearance checks ----
 
-def point_segment_distance(p, a, b):
-    t = np.clip(np.dot(p - a, b - a) / np.dot(b - a, b - a), 0, 1)
-    return np.linalg.norm(p - (a + t * (b - a)))
-
-
-def point_polygon_distance(p, poly):
-    p = np.asarray(p, dtype=float)
-    if poly.contains(p):
-        return 0.0
-    V = poly.vertices
-    return min(point_segment_distance(p, V[i], V[(i + 1) % len(V)]) for i in range(len(V)))
-
-
-def polygon_distance(A, B):
-    if polygons_intersect(A, B):
-        return 0.0
-    return min(min(point_polygon_distance(v, B) for v in A.vertices),
-               min(point_polygon_distance(v, A) for v in B.vertices))
-
-
 def check(scenario, r=R):
-    ok = True
-    print(f"{scenario['name']}  (r = {r} m, gaps must be > {2 * r} m)")
-    obs = scenario["obstacles"]
-    for label, p in [("start", scenario["start"][:2]), ("goal", scenario["goal"])]:
-        d = min(point_polygon_distance(p, o) for o in obs)
-        ok &= d >= r
-        print(f"  {label:5s} {tuple(p)}: closest obstacle at {d:.2f} m  {'OK' if d >= r else 'TOO CLOSE'}")
-    for i in range(len(obs)):
-        for j in range(i + 1, len(obs)):
-            d = polygon_distance(obs[i], obs[j])
-            ok &= d > 2 * r
-            print(f"  gap obstacle {i}-{j}: {d:.2f} m  {'OK' if d > 2 * r else 'TOO NARROW'}")
+    print(scenario["name"])
+    results = []
+
+    def report(label, distance, need):
+        results.append(distance >= need)
+        print(f"  {label}: {distance:.2f} m  {'OK' if distance >= need else 'TOO CLOSE'} (>= {need:.1f} m)")
+
+    obstacles = scenario["obstacles"]
+    points = [("start", start[:2]) for start in scenario["starts"]] + [("goal", g) for g in scenario.get("goals", [])]
+    if "target" in scenario:
+        points.append(("target", scenario["target"]))
+    for label, p in points:
+        if obstacles:
+            need = r + 0.2 if label == "target" else r
+            report(f"{label} {tuple(p)} to nearest obstacle", min(point_polygon_distance(p, o) for o in obstacles), need)
+    for i in range(len(obstacles)):
+        for j in range(i + 1, len(obstacles)):
+            report(f"gap obstacle {i}-{j}", polygon_distance(obstacles[i], obstacles[j]), 2 * r)
     if "room" in scenario:
-        xmin, xmax, ymin, ymax = scenario["room"]
-
-        def wall_distance(points):
-            P = np.atleast_2d(points)
-            return min((P[:, 0] - xmin).min(), (xmax - P[:, 0]).min(), (P[:, 1] - ymin).min(), (ymax - P[:, 1]).min())
-
-        for i, o in enumerate(obs):
-            d = wall_distance(o.vertices)
-            ok &= d >= 2 * r
-            print(f"  obstacle {i} to nearest wall: {d:.2f} m  {'OK' if d >= 2 * r else 'TOO CLOSE'} (>= {2 * r} m)")
-        t, start = np.array(scenario["target"]), np.array(scenario["start"][:2])
-        checks = [("start to nearest wall", wall_distance(start), r),
-                  ("target to nearest wall", wall_distance(t), r),
-                  ("target to nearest obstacle", min(point_polygon_distance(t, o) for o in obs), r + 0.2),
-                  ("target to start", np.linalg.norm(t - start), scenario["detect_radius"] + 1)]
-        for label, d, need in checks:
-            ok &= d >= need
-            print(f"  {label}: {d:.2f} m  {'OK' if d >= need else 'TOO CLOSE'} (>= {need:.1f} m)")
-    return ok
+        room = scenario["room"]
+        for i, o in enumerate(obstacles):
+            report(f"obstacle {i} to nearest wall", min(wall_distance(v, room) for v in o.vertices), 2 * r)
+        for label, p in points:
+            report(f"{label} {tuple(p)} to nearest wall", wall_distance(p, room), r)
+        for start in scenario["starts"]:
+            report(f"target to start {tuple(start[:2])}",
+                   np.linalg.norm(np.array(scenario["target"]) - np.array(start[:2])), R_D + 1)
+    return all(results)
 
 
 if __name__ == "__main__":
-    for name in ("stage1", "stage2", "stage3", "stage4"):
-        check(STAGES[name]())
+    for name in STAGES:
+        print("OK" if check(make_scenario(name)) else "NOT OK")

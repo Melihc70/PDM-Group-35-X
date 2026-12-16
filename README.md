@@ -8,81 +8,89 @@ Christiaan Peppelman: 5761239
 
 <h2>Description</h2>
 Repository for all code and miscellaneous files created for the MSc Robotics Planning &amp; Decision-making project by Group 35.
+Cars with a kinematic bicycle model search a room with convex obstacles for a hidden target. Every car is driven by its
+own MPC (distributed MPC); the cars share their plans and one map of the explored area.
 
-<h2>Worlds</h2>
+The project is built in stages; every stage still runs:
 
-Obstacles, start and goal of every stage are defined only in `planner/scenarios.py`. The Gazebo worlds are generated from it, and the planner reads the
-same scenarios, so it plans in the same room the car drives in.
-The `.world` files in `worlds/` are generated from it: **never edit a `.world` file by hand**, change `scenarios.py` and regenerate.
+| Stage | What it adds | World | Seeds |
+|---|---|---|---|
+| 1 | one car, MPC around one block to a goal | `stage1.world` | - |
+| 2 | several blocks | `stage2.world` | - |
+| 3 | random convex obstacles | `stage3_seed<seed>.world` | yes |
+| 4 | one car searches a closed room for a hidden target (frontier exploration) | `stage4_seed<seed>.world` | yes |
+| 5 | two cars on crossing paths, robot-robot constraint (distributed MPC) | `stage5.world` | - |
+| 6 | four cars search the room together | `stage6_seed<seed>.world` | yes |
 
-Generate a world (inside `pixi shell`, from the repo root):
+<h2>Code</h2>
+
+| File | What it does |
+|---|---|
+| `planner/model.py` | kinematic bicycle model: continuous model, Euler step, linearisation |
+| `planner/obstacles.py` | convex polygons and distances |
+| `planner/scenarios.py` | every stage's room: obstacles, starts, goals or hidden target |
+| `planner/mpc.py` | the MPC (a QP solved with CVXPY + Clarabel) |
+| `planner/search.py` | grid map, explored area, frontiers, breadth-first search, route choice |
+| `planner/fleet.py` | one control step for all cars: goal or route, back-up when stuck, each car's MPC |
+| `planner/results.py` | metrics and plots |
+| `planner/simulate.py` | offline simulation of every stage (the model is the real car) |
+| `planner/controller_node.py` | ROS 2 node that drives the cars in Gazebo with the same `fleet.py` |
+| `worlds/make_world.py` | writes a Gazebo world from `scenarios.py` |
+
+Rooms are defined only in `planner/scenarios.py`. The `.world` files are generated from it: never edit them by hand.
+
+<h2>Setup</h2>
+Everything runs inside the pixi environment, from the repo root:
 ```bash
-python worlds/make_world.py stage2           # -> worlds/stage2.world
-python worlds/make_world.py stage3 <seed>    # -> worlds/stage3_seed<seed>.world (random obstacles, seed default 0)
-python worlds/make_world.py stage4 <seed>    # -> worlds/stage4_seed<seed>.world (closed 10x10 m room, hidden target with detection radius)
+cd PDM-Group-35
+pixi install        # once
+pixi shell          # in every terminal
 ```
 
-Open a world:
+<h2>Offline (no Gazebo)</h2>
 ```bash
-gazebo worlds/<name>.world                                                  # just to look at it
-ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/<name>.world     # when the car must be driven by a ROS node
+python planner/simulate.py              # all stages (a few minutes)
+python planner/simulate.py stage4       # one part: stage1-3, stage4, stage5 or stage6
+python planner/scenarios.py             # clearance checks of every room
+python planner/model.py                 # model check (turning circle, linearisation)
 ```
+Tables are printed; plots go to `~/pdm_runs/`.
 
-The view is top-down (orthographic) with +x to the right and +y up. Red: obstacles, blue: the car
-(yellow strip = front), green disc: the goal.
-
-<h2>Run the planner in Gazebo</h2>
-
-Two terminals, both inside `pixi shell`, from the repo root (restart Gazebo before every run, so the car is back at the start):
+<h2>Gazebo</h2>
+Two terminals, both in `pixi shell` at the repo root. Restart Gazebo before every run so the cars are back at their starts.
 ```bash
 # terminal 1: the world
-ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage1.world
-# terminal 2: the MPC controller
-python planner/controller_node.py --ros-args -p scenario:=stage1 -p use_sim_time:=true
-```
-
-ROS parameters of `controller_node.py`:
-- `scenario` (default `stage1`): which room from `planner/scenarios.py` to plan in; must match the world opened in terminal 1.
-- `seed` (default `0`): only for `stage3` / `stage4`, must match the seed of the world file.
-- `compensate_delay` (default `true`): start the MPC from the state predicted at the moment the new command takes effect
-  (the old command keeps driving the car while the MPC solves). Set to `false` to compare.
-- `use_sim_time:=true`: use Gazebo's clock, needed for correct times and state ages in the report.
-
-At the goal the node prints a run report (completion time, solve times, state age, direction changes,
-closest distance to an obstacle). The driven path is saved to `~/pdm_runs/<scenario>_gazebo.csv` (outside the repo).
-
-Stage 2 example: open `worlds/stage2.world` and use `-p scenario:=stage2`.
-
-Stage 4 (frontier search for the hidden target; report with legs, driven length, explored %, plot `~/pdm_runs/stage4_seed0_gazebo.png`):
-```bash
 ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage4_seed0.world
+# terminal 2: the planner
 python planner/controller_node.py --ros-args -p scenario:=stage4 -p seed:=0 -p use_sim_time:=true
 ```
+`scenario` and `seed` must match the world of terminal 1:
 
-Stage 5 (two cars, distributed MPC with a robot-robot constraint; report with arrival times and the closest
-distance between the cars, plot `~/pdm_runs/stage5_gazebo.png`):
+| Stage | World (terminal 1) | Parameters (terminal 2) |
+|---|---|---|
+| 1 | `stage1.world` | `-p scenario:=stage1` |
+| 2 | `stage2.world` | `-p scenario:=stage2` |
+| 3 | `stage3_seed0.world` | `-p scenario:=stage3 -p seed:=0` |
+| 4 | `stage4_seed0.world` | `-p scenario:=stage4 -p seed:=0` |
+| 5 | `stage5.world` | `-p scenario:=stage5` |
+| 6 | `stage6_seed0.world` | `-p scenario:=stage6 -p seed:=0` |
+
+Always add `-p use_sim_time:=true`. Other parameters:
+- `avoid` (default `true`): robot-robot constraint between the cars; `false` to compare (stage 5).
+- `compensate_delay` (default `true`): start the MPC from the state predicted for the moment the new command takes effect; `false` to compare.
+
+Another seed (stages 3, 4 and 6): generate its world first, then use the same seed in terminal 2:
 ```bash
-python worlds/make_world.py stage5
-ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage5.world
-python planner/dmpc_node.py --ros-args -p use_sim_time:=true          # -p avoid:=false: without the constraint
+python worlds/make_world.py stage6 3    # -> worlds/stage6_seed3.world
 ```
-Offline: `python planner/dmpc.py`.
+Only seed 0 is in git; other seeds are generated when needed.
 
-Stage 6 (four cars search together for the hidden target: frontier exploration + distributed MPC; report with the
-car that found it, explored %, legs, closest distances; plot `~/pdm_runs/stage6_seed0_gazebo.png`):
-```bash
-python worlds/make_world.py stage6 0
-ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage6_seed0.world
-python planner/dmpc_node.py --ros-args -p scenario:=stage6 -p seed:=0 -p use_sim_time:=true
-```
-Offline (stage 5 and stage 6 with 1, 2 and 4 cars, seeds 0-9): `python planner/dmpc.py`.
-
-Offline test (no Gazebo): `python planner/test_mpc.py`.
+At the end the node prints a run report (result, time, explored area, distances to obstacles, walls and other cars,
+direction changes, back-ups, computation time) and saves `~/pdm_runs/<world name>_gazebo.csv` and `.png`.
+If Gazebo says "Address already in use", an old Gazebo is still running: `pkill -9 -f gzserver; pkill -9 -f gzclient`.
 
 <h2>Copied resources</h2>
 [Placeholder text]
 
 <h2>Acknowledgment of AI tools</h2>
 [Placeholder text]
-
-

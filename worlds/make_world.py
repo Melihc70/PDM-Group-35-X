@@ -3,7 +3,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "planner"))
-from scenarios import STAGES
+from scenarios import make_scenario, SEEDED, R_D
 
 OBSTACLE_HEIGHT = 0.5
 FLOOR_MARGIN = 1.0
@@ -147,13 +147,10 @@ def polyline(poly):
 
 
 def make_world(scenario, command):
-    if "starts" in scenario:
-        starts, goals = list(scenario["starts"]), list(scenario["goals"])
-        car_names = [f"car{i}" for i in range(len(starts))]
-        goal_names = [f"goal{i}" for i in range(len(goals))]
-    else:
-        starts, goals = [scenario["start"]], [scenario["goal"]]
-        car_names, goal_names = ["car"], ["goal"]
+    starts = scenario["starts"]
+    goals = scenario.get("goals", [])
+    if "target" in scenario:
+        goals = [scenario["target"]]
     if "room" in scenario:
         xmin, xmax, ymin, ymax = scenario["room"]
         xs, ys, margin = [xmin, xmax], [ymin, ymax], 0.0
@@ -170,8 +167,8 @@ def make_world(scenario, command):
                          floor_w=round(max(xs) - min(xs) + 2 * margin, 2),
                          floor_h=round(max(ys) - min(ys) + 2 * margin, 2),
                          sun_x=round(min(xs) - margin - 1, 2), sun_y=round(min(ys) - margin - 1, 2))
-    for name, (x, y) in zip(goal_names, goals):
-        text += GOAL.format(name=name, x=x, y=y, r=GOAL_RADIUS)
+    for i, (x, y) in enumerate(goals):
+        text += GOAL.format(name=f"goal{i}", x=x, y=y, r=GOAL_RADIUS)
     if "room" in scenario:
         t = WALL_THICKNESS
         text += "\n    <!-- Walls just outside the room -->"
@@ -179,24 +176,21 @@ def make_world(scenario, command):
         text += WALL.format(name="right", x=xmax + t / 2, y=(ymin + ymax) / 2, w=t, h=ymax - ymin + 2 * t)
         text += WALL.format(name="bottom", x=(xmin + xmax) / 2, y=ymin - t / 2, w=xmax - xmin, h=t)
         text += WALL.format(name="top", x=(xmin + xmax) / 2, y=ymax + t / 2, w=xmax - xmin, h=t)
-        text += DETECT.format(x=scenario["target"][0], y=scenario["target"][1], r=scenario["detect_radius"])
+    if "target" in scenario:
+        text += DETECT.format(x=scenario["target"][0], y=scenario["target"][1], r=R_D)
     for i, poly in enumerate(scenario["obstacles"]):
         corners = " ".join(f"({x:g}, {y:g})" for x, y in poly.vertices)
         text += OBSTACLE.format(i=i, corners=corners, geometry=polyline(poly))
-    for name, (x, y, theta), color in zip(car_names, starts, CAR_COLORS):
-        text += CAR.format(name=name, x=x, y=y, theta=theta, color=color)
+    for i, (x, y, theta) in enumerate(starts):
+        text += CAR.format(name=f"car{i}", x=x, y=y, theta=theta, color=CAR_COLORS[i])
     return text + FOOTER
 
 
 if __name__ == "__main__":
     name = sys.argv[1]
-    if name in ("stage3", "stage4", "stage6"):
-        seed = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-        scenario = STAGES[name](seed)
-        command = f"{name} {seed}"
-    else:
-        scenario = STAGES[name]()
-        command = name
+    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+    scenario = make_scenario(name, seed)
+    command = f"{name} {seed}" if name in SEEDED else name
     path = os.path.join(HERE, f"{scenario['name']}.world")
     with open(path, "w") as f:
         f.write(make_world(scenario, command))

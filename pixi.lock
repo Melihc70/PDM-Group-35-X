@@ -11,8 +11,6 @@ environments:
     channels:
     - url: https://prefix.dev/robostack-humble/
     - url: https://prefix.dev/conda-forge/
-    indexes:
-    - https://pypi.org/simple
     packages:
       linux-64:
       - conda: https://prefix.dev/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
@@ -690,7 +688,6 @@ environments:
       - conda: https://prefix.dev/robostack-humble/linux-64/ros-humble-yaml-cpp-vendor-8.0.2-np2py312h2ed9cc7_18.conda
       - conda: https://prefix.dev/robostack-humble/linux-64/ros-humble-zstd-vendor-0.15.16-np2py312h2ed9cc7_18.conda
       - conda: https://prefix.dev/robostack-humble/linux-64/ros2-distro-mutex-0.9.0-humble_18.conda
-      - pypi: https://files.pythonhosted.org/packages/c8/d4/9b4b144c5239cffd042a48d973366e23bbec6904aa1065b7b89d2e75f3c2/gurobipy-14.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
 packages:
 - conda: https://prefix.dev/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
   build_number: 20
@@ -13164,11 +13161,3 @@ packages:
     - ros2-distro-mutex >=0.9.0,<0.10.0a0
   size: 2384
   timestamp: 1778812525913
-- pypi: https://files.pythonhosted.org/packages/c8/d4/9b4b144c5239cffd042a48d973366e23bbec6904aa1065b7b89d2e75f3c2/gurobipy-14.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
-  name: gurobipy
-  version: 14.0.0
-  sha256: d8bd87c024eb5728c1e2e57fed067f9ad95977bf050f295e09ff680e6694c7d5
-  requires_dist:
-  - numpy ; extra == 'matrixapi'
-  - scipy ; extra == 'matrixapi'
-  requires_python: '>=3.11'
