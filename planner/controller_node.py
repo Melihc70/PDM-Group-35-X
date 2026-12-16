@@ -21,11 +21,14 @@ class ControllerNode(Node):
         name = self.declare_parameter('scenario', 'stage1').value
         seed = self.declare_parameter('seed', 0).value
         avoid = self.declare_parameter('avoid', True).value
+        explore = self.declare_parameter('explore', 'frontier').value
+        n_cars = self.declare_parameter('cars', 4).value
         self.compensate = self.declare_parameter('compensate_delay', True).value
-        self.scenario = make_scenario(name, seed)
-        self.fleet = Fleet(self.scenario, avoid)
+        self.scenario = make_scenario(name, seed, n_cars)
+        self.fleet = Fleet(self.scenario, avoid, explore)
         self.cars = self.fleet.cars
-        self.get_logger().info(f"scenario {self.scenario['name']}: {len(self.cars)} car(s), "
+        self.run_name = self.scenario['name'] + ('_random' if explore == 'random' else '')
+        self.get_logger().info(f"scenario {self.scenario['name']}: {len(self.cars)} car(s), exploration {explore}, "
                                f"robot-robot constraint {avoid}, delay compensation {self.compensate}")
 
         # ---- ROS ----
@@ -49,7 +52,7 @@ class ControllerNode(Node):
         self.done = False
         folder = os.path.expanduser('~/pdm_runs')
         os.makedirs(folder, exist_ok=True)
-        self.csv = open(os.path.join(folder, f"{self.scenario['name']}_gazebo.csv"), 'w')
+        self.csv = open(os.path.join(folder, f"{self.run_name}_gazebo.csv"), 'w')
         self.csv.write('t,car,x,y,theta,v,delta\n')
 
     def now(self):
@@ -145,8 +148,8 @@ class ControllerNode(Node):
                  '======================')
         self.get_logger().info(text)
         explored_map = fleet.explored & fleet.free if fleet.search_mode else None
-        plot_run(self.scenario, paths, f"~/pdm_runs/{self.scenario['name']}_gazebo.png",
-                 f"{self.scenario['name']} in Gazebo: {result}", explored_map)
+        plot_run(self.scenario, paths, f"~/pdm_runs/{self.run_name}_gazebo.png",
+                 f"{self.run_name} in Gazebo: {result}", explored_map)
 
 
 def main():

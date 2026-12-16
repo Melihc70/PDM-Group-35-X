@@ -3,7 +3,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "planner"))
-from scenarios import make_scenario, SEEDED, R_D
+from scenarios import make_scenario, R_D
 
 OBSTACLE_HEIGHT = 0.5
 FLOOR_MARGIN = 1.0
@@ -189,8 +189,9 @@ def make_world(scenario, command):
 if __name__ == "__main__":
     name = sys.argv[1]
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-    scenario = make_scenario(name, seed)
-    command = f"{name} {seed}" if name in SEEDED else name
+    n_cars = int(sys.argv[3]) if len(sys.argv) > 3 else 4
+    scenario = make_scenario(name, seed, n_cars)
+    command = " ".join(sys.argv[1:])
     path = os.path.join(HERE, f"{scenario['name']}.world")
     with open(path, "w") as f:
         f.write(make_world(scenario, command))

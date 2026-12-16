@@ -14,8 +14,8 @@ SEEDS = range(10)
 
 # ---- closed loop with the model as the real car ----
 
-def simulate(scenario, avoid=True, solve_delay=False, compensate=False):
-    fleet = Fleet(scenario, avoid)
+def simulate(scenario, avoid=True, solve_delay=False, compensate=False, explore="frontier"):
+    fleet = Fleet(scenario, avoid, explore)
     xs = [np.array(start, dtype=float) for start in scenario["starts"]]
     sent = [np.zeros(2) for _ in fleet.cars]
     delays = [DT / 2 for _ in fleet.cars]
@@ -126,7 +126,16 @@ def stage_6():
             for seed in SEEDS])
 
 
-PARTS = {"stage1-3": stages_1_to_3, "stage4": stage_4, "stage5": stage_5, "stage6": stage_6}
+def baseline():
+    for label, n_cars, explore in [("MPC + random walk", 1, "random"), ("MPC + frontier", 1, "frontier"),
+                                   ("DMPC + random walk", 4, "random"), ("DMPC + frontier", 4, "frontier")]:
+        table(f"{label}, {n_cars} car(s), stage 6 rooms", [
+            (f"seed {seed}", stage6(seed, n_cars), {"explore": explore},
+             f"stage6_seed0_{n_cars}cars_{explore}_offline" if seed == 0 else None)
+            for seed in SEEDS])
+
+
+PARTS = {"stage1-3": stages_1_to_3, "stage4": stage_4, "stage5": stage_5, "stage6": stage_6, "baseline": baseline}
 
 if __name__ == "__main__":
     for part in sys.argv[1:] or PARTS:

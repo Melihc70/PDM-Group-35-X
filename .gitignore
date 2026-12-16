@@ -7,6 +7,7 @@ __pycache__/
 worlds/stage3_seed[1-9]*.world
 worlds/stage4_seed[1-9]*.world
 worlds/stage6_seed[1-9]*.world
+worlds/stage6_seed*_*cars.world
 
 # personal editor settings
 .vscode/

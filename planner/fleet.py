@@ -1,7 +1,7 @@
 import numpy as np
 from mpc import N, initial_guess, refine_guess, solve_mpc, shift
 from scenarios import R_D, GOAL_TOL
-from search import make_grid, mark_explored, choose_route, follow_point, REACH
+from search import make_grid, mark_explored, choose_route, random_route, follow_point, REACH
 
 GOAL_T_MAX = 30.0
 SEARCH_T_MAX = 120.0
@@ -27,9 +27,11 @@ def backup_point(x):
 
 
 class Fleet:
-    def __init__(self, scenario, avoid=True):
+    def __init__(self, scenario, avoid=True, explore="frontier"):
         self.scenario = scenario
         self.avoid = avoid
+        self.explore = explore
+        self.rng = np.random.default_rng(0)
         self.obstacles = scenario["obstacles"]
         self.room = scenario.get("room")
         self.cars = range(len(scenario["starts"]))
@@ -96,8 +98,11 @@ class Fleet:
         if not self.search_mode:
             return self.goals[i]
         if self.routes[i] is None or np.linalg.norm(p - self.routes[i][-1]) <= REACH:
-            claimed = [self.routes[j][-1] for j in self.cars if j != i and self.routes[j] is not None]
-            self.routes[i] = choose_route(self.free, self.explored, self.X, self.Y, x, self.scenario, claimed)
+            if self.explore == "random":
+                self.routes[i] = random_route(self.free, self.X, self.Y, x, self.scenario, self.rng)
+            else:
+                claimed = [self.routes[j][-1] for j in self.cars if j != i and self.routes[j] is not None]
+                self.routes[i] = choose_route(self.free, self.explored, self.X, self.Y, x, self.scenario, claimed)
             if self.routes[i] is None:
                 return None
             self.legs[i] += 1

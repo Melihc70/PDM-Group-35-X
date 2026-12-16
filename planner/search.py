@@ -125,6 +125,27 @@ def choose_route(free, explored, X, Y, x, scenario, claimed=()):
     return np.array([(X[cell], Y[cell]) for cell in cells])
 
 
+def random_route(free, X, Y, x, scenario, rng):
+    start_cell = cell_of(x[:2], scenario)
+    nx, ny = free.shape
+    came_from = {start_cell: None}
+    queue = deque([start_cell])
+    while queue:
+        cell = queue.popleft()
+        for di, dj in NEIGHBOURS:
+            neighbour = (cell[0] + di, cell[1] + dj)
+            inside = 0 <= neighbour[0] < nx and 0 <= neighbour[1] < ny
+            if inside and free[neighbour] and neighbour not in came_from:
+                came_from[neighbour] = cell
+                queue.append(neighbour)
+    far_enough = [cell for cell in came_from
+                  if np.hypot(X[cell] - x[0], Y[cell] - x[1]) >= REACH + 0.05]
+    if not far_enough:
+        return None
+    cells = path_to(far_enough[rng.integers(len(far_enough))], came_from)
+    return np.array([(X[cell], Y[cell]) for cell in cells])
+
+
 def follow_point(route, p):
     distances = np.linalg.norm(route - p, axis=1)
     closest = int(np.argmin(distances))

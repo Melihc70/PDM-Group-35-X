@@ -97,8 +97,8 @@ def stage5():
 
 def stage6(seed=0, n_cars=4):
     obstacles, room, target = search_room(seed, CORNERS)
-    return {"name": f"stage6_seed{seed}", "obstacles": obstacles, "starts": CORNERS[:n_cars], "room": room,
-            "target": target}
+    name = f"stage6_seed{seed}" if n_cars == 4 else f"stage6_seed{seed}_{n_cars}cars"
+    return {"name": name, "obstacles": obstacles, "starts": CORNERS[:n_cars], "room": room, "target": target}
 
 
 STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3, "stage4": stage4, "stage5": stage5,
@@ -106,7 +106,9 @@ STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3, "stage4": stage4
 SEEDED = ("stage3", "stage4", "stage6")
 
 
-def make_scenario(name, seed=0):
+def make_scenario(name, seed=0, n_cars=4):
+    if name == "stage6":
+        return stage6(seed, n_cars)
     if name in SEEDED:
         return STAGES[name](seed)
     return STAGES[name]()
