@@ -59,6 +59,15 @@ ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage4_seed0.world
 python planner/controller_node.py --ros-args -p scenario:=stage4 -p seed:=0 -p use_sim_time:=true
 ```
 
+Stage 5 (two cars, distributed MPC with a robot-robot constraint; report with arrival times and the closest
+distance between the cars, plot `~/pdm_runs/stage5_gazebo.png`):
+```bash
+python worlds/make_world.py stage5
+ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage5.world
+python planner/dmpc_node.py --ros-args -p use_sim_time:=true          # -p avoid:=false: without the constraint
+```
+Offline: `python planner/dmpc.py`.
+
 Offline test (no Gazebo): `python planner/test_mpc.py`.
 
 <h2>Copied resources</h2>

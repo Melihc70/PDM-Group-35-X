@@ -46,13 +46,15 @@ HEADER = """<?xml version="1.0"?>
           <material><ambient>0.8 0.8 0.8 1</ambient><diffuse>0.8 0.8 0.8 1</diffuse></material></visual>
       </link>
     </model>
+"""
 
+GOAL = """
     <!-- Goal: flat green disc, visual only, so the car drives over it -->
-    <model name="goal">
+    <model name="{name}">
       <static>true</static>
-      <pose>{goal_x:g} {goal_y:g} 0.005 0 0 0</pose>
+      <pose>{x:g} {y:g} 0.005 0 0 0</pose>
       <link name="link">
-        <visual name="v"><geometry><cylinder><radius>{goal_r:g}</radius><length>0.01</length></cylinder></geometry>
+        <visual name="v"><geometry><cylinder><radius>{r:g}</radius><length>0.01</length></cylinder></geometry>
           <material><ambient>0.2 0.8 0.2 1</ambient><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
       </link>
     </model>
@@ -100,7 +102,7 @@ WALL_THICKNESS = 0.1
 
 CAR = """
     <!-- The car: 0.45 x 0.25 m, moves only in the plane -->
-    <model name="car">
+    <model name="{name}">
       <pose>{x:g} {y:g} 0.1 0 0 {theta:g}</pose>
       <link name="base_link">
         <inertial>
@@ -112,15 +114,15 @@ CAR = """
         <collision name="c"><pose>0.15 0 0 0 0 0</pose><geometry><box><size>0.45 0.25 0.2</size></box></geometry>
           <surface><friction><ode><mu>0</mu><mu2>0</mu2></ode></friction></surface></collision>
         <visual name="v"><pose>0.15 0 0 0 0 0</pose><geometry><box><size>0.45 0.25 0.2</size></box></geometry>
-          <material><ambient>0.2 0.4 0.9 1</ambient><diffuse>0.2 0.4 0.9 1</diffuse></material></visual>
+          <material><ambient>{color}</ambient><diffuse>{color}</diffuse></material></visual>
         <!-- Heading: yellow strip on top of the front end, visual only -->
         <visual name="front"><pose>0.35 0 0.105 0 0 0</pose><geometry><box><size>0.05 0.25 0.01</size></box></geometry>
           <material><ambient>1 0.85 0 1</ambient><diffuse>1 0.85 0 1</diffuse></material></visual>
       </link>
 
-      <!-- In: /car/cmd_vel (v, omega)   Out: /car/odom (x, y, heading of P) -->
+      <!-- In: /{name}/cmd_vel (v, omega)   Out: /{name}/odom (x, y, heading of P) -->
       <plugin name="planar_move" filename="libgazebo_ros_planar_move.so">
-        <ros><namespace>/car</namespace></ros>
+        <ros><namespace>/{name}</namespace></ros>
         <update_rate>50</update_rate>
         <publish_rate>20</publish_rate>
         <publish_odom>true</publish_odom>
@@ -129,10 +131,14 @@ CAR = """
         <robot_base_frame>base_link</robot_base_frame>
       </plugin>
     </model>
+"""
 
+FOOTER = """
   </world>
 </sdf>
 """
+
+CAR_COLORS = ["0.2 0.4 0.9 1", "0.9 0.5 0.1 1"]
 
 
 def polyline(poly):
@@ -141,12 +147,19 @@ def polyline(poly):
 
 
 def make_world(scenario, command):
+    if "starts" in scenario:
+        starts, goals = list(scenario["starts"]), list(scenario["goals"])
+        car_names = [f"car{i}" for i in range(len(starts))]
+        goal_names = [f"goal{i}" for i in range(len(goals))]
+    else:
+        starts, goals = [scenario["start"]], [scenario["goal"]]
+        car_names, goal_names = ["car"], ["goal"]
     if "room" in scenario:
         xmin, xmax, ymin, ymax = scenario["room"]
         xs, ys, margin = [xmin, xmax], [ymin, ymax], 0.0
     else:
-        xs = [scenario["start"][0], scenario["goal"][0]]
-        ys = [scenario["start"][1], scenario["goal"][1]]
+        xs = [p[0] for p in starts + goals]
+        ys = [p[1] for p in starts + goals]
         for poly in scenario["obstacles"]:
             xs += list(poly.vertices[:, 0])
             ys += list(poly.vertices[:, 1])
@@ -156,8 +169,9 @@ def make_world(scenario, command):
                          mid_y=round((max(ys) + min(ys)) / 2, 2),
                          floor_w=round(max(xs) - min(xs) + 2 * margin, 2),
                          floor_h=round(max(ys) - min(ys) + 2 * margin, 2),
-                         goal_x=scenario["goal"][0], goal_y=scenario["goal"][1], goal_r=GOAL_RADIUS,
                          sun_x=round(min(xs) - margin - 1, 2), sun_y=round(min(ys) - margin - 1, 2))
+    for name, (x, y) in zip(goal_names, goals):
+        text += GOAL.format(name=name, x=x, y=y, r=GOAL_RADIUS)
     if "room" in scenario:
         t = WALL_THICKNESS
         text += "\n    <!-- Walls just outside the room -->"
@@ -169,9 +183,9 @@ def make_world(scenario, command):
     for i, poly in enumerate(scenario["obstacles"]):
         corners = " ".join(f"({x:g}, {y:g})" for x, y in poly.vertices)
         text += OBSTACLE.format(i=i, corners=corners, geometry=polyline(poly))
-    x, y, theta = scenario["start"]
-    text += CAR.format(x=x, y=y, theta=theta)
-    return text
+    for name, (x, y, theta), color in zip(car_names, starts, CAR_COLORS):
+        text += CAR.format(name=name, x=x, y=y, theta=theta, color=color)
+    return text + FOOTER
 
 
 if __name__ == "__main__":
