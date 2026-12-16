@@ -1,13 +1,3 @@
-"""Offline closed-loop test of mpc.py (no Gazebo, no ROS).
-
-The "real car" is the nonlinear model step(). Receding horizon (MPC I p31):
-solve the MPC, apply only u_0, move the car one step, re-plan.
-Rooms (start, goal, obstacles) come from scenarios.py, the same ones Gazebo loads.
-
-Test 3 imitates Gazebo's computation delay: the solve takes 80 +/- 25 ms, and during the solve
-the car keeps driving with the OLD command. With compensation the MPC starts from the state
-predicted at the moment the new command takes effect (same as controller_node.py).
-"""
 import time
 import numpy as np
 import matplotlib.pyplot as plt
@@ -16,19 +6,16 @@ from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import STAGES, R, GOAL_TOL, point_polygon_distance
 from search import stalled, backup_point, BACKUP_TICKS
 
-T_MAX = 30.0            # time limit [s]
-SOLVE_DELAY = (0.055, 0.105)   # Test 3: simulated solve time, uniform in 80 +/- 25 ms [s]
+T_MAX = 30.0
+SOLVE_DELAY = (0.055, 0.105)
 
 
 def run(start, goal, obstacles, solve_delay=False, compensate=False):
-    """Closed loop from start (x, y, theta) to goal (x, y).
-    solve_delay: imitate the solve time (old command applied during the solve), compensate: predict x0 over it.
-    Returns driven states, plans, solve times, applied v per step."""
-    rng = np.random.default_rng(0)               # same simulated delays in every run
+    rng = np.random.default_rng(0)
     x = np.array(start, dtype=float)
     goal = np.array(goal, dtype=float)
-    u_sent = np.zeros(2)                         # last command sent; the car stands still at the start
-    expected_solve = DT / 2                      # expected solve time before the first solve
+    u_sent = np.zeros(2)
+    expected_solve = DT / 2
     x_bar, u_bar = None, None
     states, plans, solve_times, vs = [x.copy()], [], [], []
     recent = []
@@ -44,11 +31,11 @@ def run(start, goal, obstacles, solve_delay=False, compensate=False):
             mpc_goal = backup_point(x)
             backup_left -= 1
         x_plan = x
-        if compensate:                           # where will the car be when the new command takes effect?
+        if compensate:
             x_plan = step(x, u_sent, dt=min(expected_solve, DT))
         if x_bar is None:
             x_bar, u_bar = initial_guess(x_plan)
-            x_bar, u_bar = refine_guess(x_plan, mpc_goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])   # before the car moves
+            x_bar, u_bar = refine_guess(x_plan, mpc_goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])
         t0 = time.perf_counter()
         u_opt, x_opt = solve_mpc(x_plan, mpc_goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])
         solve_times.append(time.perf_counter() - t0)
@@ -59,15 +46,15 @@ def run(start, goal, obstacles, solve_delay=False, compensate=False):
 
         if solve_delay:
             d = min(rng.uniform(*SOLVE_DELAY), DT)
-            x = step(x, u_sent, dt=d)            # old command drives the car during the solve
-            x = step(x, u_opt[:, 0], dt=DT - d)  # then the new u_0 until the next tick
-            expected_solve = d                   # like the node: expect the last solve time again
+            x = step(x, u_sent, dt=d)
+            x = step(x, u_opt[:, 0], dt=DT - d)
+            expected_solve = d
         else:
-            x = step(x, u_opt[:, 0])             # apply ONLY the first input to the "real car"
+            x = step(x, u_opt[:, 0])
         u_sent = u_opt[:, 0]
         vs.append(u_sent[0])
         states.append(x.copy())
-        x_bar, u_bar = shift(x_opt, u_opt)       # warm start for the next step
+        x_bar, u_bar = shift(x_opt, u_opt)
 
         if np.linalg.norm(x[:2] - goal) <= GOAL_TOL:
             break
@@ -75,7 +62,6 @@ def run(start, goal, obstacles, solve_delay=False, compensate=False):
 
 
 def direction_changes(vs):
-    """How often v changed sign (forward <-> reverse); v of about 0 is ignored."""
     signs = np.sign(vs[np.abs(vs) > 5e-4])
     return int(np.sum(signs[1:] != signs[:-1]))
 
@@ -93,7 +79,6 @@ def report_and_plot(name, start, goal, obstacles, solve_delay=False, compensate=
           f"theta = {np.degrees(states[-1, 2]):.0f} deg")
     print(f"  direction changes  : {direction_changes(vs)}")
     if obstacles:
-        # closest distance from P to any obstacle along the driven path; must be >= R (disc around the car)
         d_min = min(point_polygon_distance(p, poly) for p in states[:, :2] for poly in obstacles)
         print(f"  closest distance   : {d_min:.4f} m  ({'OK' if d_min >= R else 'TOO CLOSE'}, R = {R} m)")
     else:
@@ -102,7 +87,7 @@ def report_and_plot(name, start, goal, obstacles, solve_delay=False, compensate=
     plt.figure()
     for poly in obstacles:
         plt.fill(*poly.vertices.T, color="red", alpha=0.5)
-    for i in range(0, len(plans), 10):           # predicted horizon every 10th step
+    for i in range(0, len(plans), 10):
         plt.plot(plans[i][0], plans[i][1], "--", color="orange", alpha=0.8,
                  label="predicted horizon (every 10th step)" if i == 0 else None)
         plt.plot(plans[i][0, 0], plans[i][1, 0], ".", color="orange")

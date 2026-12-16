@@ -1,20 +1,13 @@
-"""Kinematic bicycle model (report sections 2-3).
-
-State  x = [x, y, theta]  : position of the rear-axle midpoint P and heading
-Input  u = [v, delta]     : speed of P and front-wheel steering angle
-"""
 import numpy as np
 
-# Parameters (starting values, see report)
-L = 0.3                       # wheelbase [m]
-V_MAX = 1.0                   # |v| <= V_MAX [m/s]
-DELTA_MAX = np.deg2rad(30)    # |delta| <= DELTA_MAX [rad]
-DT = 0.1                      # time step [s]
-R_MIN = L / np.tan(DELTA_MAX) # minimum turning radius [m]
+L = 0.3
+V_MAX = 1.0
+DELTA_MAX = np.deg2rad(30)
+DT = 0.1
+R_MIN = L / np.tan(DELTA_MAX)
 
 
 def f(x, u, L=L):
-    """Continuous-time model x_dot = f(x, u)  (eq. 6)."""
     _, _, th = x
     v, d = u
     return np.array([v * np.cos(th),
@@ -23,14 +16,10 @@ def f(x, u, L=L):
 
 
 def step(x, u, dt=DT, L=L):
-    """Discrete-time model x_{k+1} = x_k + f(x_k, u_k) dt  (forward Euler, eq. 7)."""
     return np.asarray(x, dtype=float) + dt * f(x, u, L)
 
 
 def linearize(x_bar, u_bar, dt=DT, L=L):
-    """Linearise the discrete model around (x_bar, u_bar):
-        x_{k+1} ~ A x_k + B u_k + c      (Jacobians: Appendix B, eq. 14)
-    """
     th = x_bar[2]
     v, d = u_bar
     A = np.array([[1.0, 0.0, -v * np.sin(th) * dt],
@@ -44,12 +33,11 @@ def linearize(x_bar, u_bar, dt=DT, L=L):
 
 
 if __name__ == "__main__":
-    # Test 1: constant v and delta should drive a circle of radius L / tan(delta)
     import matplotlib.pyplot as plt
 
     v, d = 0.5, np.deg2rad(20)
     R_expected = L / np.tan(d)
-    T = 2 * np.pi * R_expected / v              # time for one full circle
+    T = 2 * np.pi * R_expected / v
     n = int(round(T / DT))
 
     xs = [np.zeros(3)]
@@ -57,7 +45,6 @@ if __name__ == "__main__":
         xs.append(step(xs[-1], [v, d]))
     xs = np.array(xs)
 
-    # fit a circle through the simulated points (least squares: x^2 + y^2 = 2ax + 2by + c)
     P = xs[:, :2]
     M = np.column_stack([2 * P, np.ones(len(P))])
     a, b, cc = np.linalg.lstsq(M, (P ** 2).sum(axis=1), rcond=None)[0]
@@ -66,7 +53,6 @@ if __name__ == "__main__":
     print(f"expected radius  : {R_expected:.4f} m")
     print(f"simulated radius : {R_sim:.4f} m")
 
-    # Test 2: the linearisation should match the true step for small deviations
     x_bar, u_bar = np.array([1.0, 2.0, 0.7]), np.array([0.6, 0.2])
     A, B, c = linearize(x_bar, u_bar)
     dx, du = np.array([0.01, -0.01, 0.02]), np.array([0.02, -0.01])
