@@ -29,9 +29,9 @@ def initial_guess(x0):
     return x_bar, u_bar
 
 
-def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10, room=None, v_prev=0.0):
+def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10, room=None, v_prev=0.0, others=()):
     for _ in range(iterations):
-        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, r, room, v_prev)
+        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, r, room, v_prev, others)
         if u_opt is None:
             break
         x_bar, u_bar = x_opt, u_opt.copy()
@@ -88,6 +88,16 @@ def _obstacle_lines(x0, x_bar, poly, r):
     return normals, bounds
 
 
+def _robot_lines(x_bar, other_plan, r):
+    normals, bounds = np.zeros((N, 2)), np.zeros(N)
+    for k in range(1, N + 1):
+        q = other_plan[:, k]
+        away = x_bar[:2, k] - q
+        normal = away / max(np.linalg.norm(away), 1e-9)
+        normals[k - 1], bounds[k - 1] = normal, normal @ q + 2 * r
+    return normals, bounds
+
+
 _PROBLEMS = {}
 
 
@@ -127,13 +137,13 @@ def _build(n_obstacles):
     return problem, x, u, par
 
 
-def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None, v_prev=0.0):
+def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None, v_prev=0.0, others=()):
     walls = []
     if room is not None:
         xmin, xmax, ymin, ymax = room
         walls = [((1.0, 0.0), xmin + r), ((-1.0, 0.0), -xmax + r),
                  ((0.0, 1.0), ymin + r), ((0.0, -1.0), -ymax + r)]
-    n_slots = len(obstacles) + len(walls)
+    n_slots = len(obstacles) + len(walls) + len(others)
     if n_slots not in _PROBLEMS:
         _PROBLEMS[n_slots] = _build(n_slots)
     problem, x, u, par = _PROBLEMS[n_slots]
@@ -159,6 +169,8 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None, v_prev=0.0):
     for i, (wall_normal, wall_bound) in enumerate(walls, start=len(obstacles)):
         par['normal'][i].value = np.tile(wall_normal, (N, 1))
         par['bound'][i].value = np.full(N, wall_bound)
+    for i, other_plan in enumerate(others, start=len(obstacles) + len(walls)):
+        par['normal'][i].value, par['bound'][i].value = _robot_lines(x_bar, other_plan, r)
 
     problem.solve(solver=cp.CLARABEL)
     if problem.status != cp.OPTIMAL:

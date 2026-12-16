@@ -79,7 +79,14 @@ def stage4(seed=0, n_obstacles=6, r=R):
             "room": room, "target": target, "detect_radius": R_D}
 
 
-STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3, "stage4": stage4}
+def stage5():
+    return {"name": "stage5",
+            "obstacles": [],
+            "starts": [(0, 0, 0), (4, -4, np.pi / 2)],
+            "goals": [(8, 0), (4, 4)]}
+
+
+STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3, "stage4": stage4, "stage5": stage5}
 
 
 # ---- clearance checks ----
@@ -140,5 +147,5 @@ def check(scenario, r=R):
 
 
 if __name__ == "__main__":
-    for make in STAGES.values():
-        check(make())
+    for name in ("stage1", "stage2", "stage3", "stage4"):
+        check(STAGES[name]())
