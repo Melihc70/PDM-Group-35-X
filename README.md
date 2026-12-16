@@ -68,6 +68,15 @@ python planner/dmpc_node.py --ros-args -p use_sim_time:=true          # -p avoid
 ```
 Offline: `python planner/dmpc.py`.
 
+Stage 6 (four cars search together for the hidden target: frontier exploration + distributed MPC; report with the
+car that found it, explored %, legs, closest distances; plot `~/pdm_runs/stage6_seed0_gazebo.png`):
+```bash
+python worlds/make_world.py stage6 0
+ros2 launch gazebo_ros gazebo.launch.py world:=$PWD/worlds/stage6_seed0.world
+python planner/dmpc_node.py --ros-args -p scenario:=stage6 -p seed:=0 -p use_sim_time:=true
+```
+Offline (stage 5 and stage 6 with 1, 2 and 4 cars, seeds 0-9): `python planner/dmpc.py`.
+
 Offline test (no Gazebo): `python planner/test_mpc.py`.
 
 <h2>Copied resources</h2>

@@ -11,6 +11,7 @@ CELL = 0.1
 LOOKAHEAD = 1.0
 REACH = 1.0
 TURN_COST = 2.0
+CLAIM_RADIUS = 3.0
 T_MAX = 120.0
 STALL_TICKS = 20
 STALL_DISTANCE = 0.05
@@ -111,9 +112,14 @@ def best_frontier_path(free, start_cell, F, X, Y, p, heading, min_distance):
     return path[::-1]
 
 
-def choose_route(free, explored, X, Y, x, scenario, reach):
+def choose_route(free, explored, X, Y, x, scenario, reach, claimed=()):
     start_cell = cell_of(x[:2], scenario)
     F = frontier(free, explored)
+    unclaimed = F.copy()
+    for point in claimed:
+        unclaimed &= (X - point[0]) ** 2 + (Y - point[1]) ** 2 > CLAIM_RADIUS ** 2
+    if unclaimed.any():
+        F = unclaimed
     cells = best_frontier_path(free, start_cell, F, X, Y, x[:2], heading=x[2], min_distance=reach + 0.05)
     if cells is None:
         cells = nearest_frontier_path(free, start_cell, F)

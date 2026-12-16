@@ -138,7 +138,7 @@ FOOTER = """
 </sdf>
 """
 
-CAR_COLORS = ["0.2 0.4 0.9 1", "0.9 0.5 0.1 1"]
+CAR_COLORS = ["0.2 0.4 0.9 1", "0.9 0.5 0.1 1", "0.6 0.3 0.8 1", "0.1 0.7 0.8 1"]
 
 
 def polyline(poly):
@@ -190,7 +190,7 @@ def make_world(scenario, command):
 
 if __name__ == "__main__":
     name = sys.argv[1]
-    if name in ("stage3", "stage4"):
+    if name in ("stage3", "stage4", "stage6"):
         seed = int(sys.argv[2]) if len(sys.argv) > 2 else 0
         scenario = STAGES[name](seed)
         command = f"{name} {seed}"

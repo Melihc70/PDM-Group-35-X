@@ -53,28 +53,33 @@ def stage3(seed=0, n_obstacles=6, r=R):
     return {"name": f"stage3_seed{seed}", "obstacles": obstacles, "start": start, "goal": goal}
 
 
-def stage4(seed=0, n_obstacles=6, r=R):
+def search_room(seed, starts, n_obstacles=6, r=R):
     rng = np.random.default_rng(seed)
     room = (0, 10, 0, 10)
     xmin, xmax, ymin, ymax = room
-    start = (1, 1, 0)
 
     def allowed(c, rho):
         walls_ok = min(c[0] - xmin, xmax - c[0], c[1] - ymin, ymax - c[1]) - rho >= 2 * r
-        start_ok = np.linalg.norm(c - np.array(start[:2])) - rho >= r
-        return walls_ok and start_ok
+        starts_ok = all(np.linalg.norm(c - np.array(start[:2])) - rho >= r for start in starts)
+        return walls_ok and starts_ok
 
     obstacles, circles = random_obstacles(rng, n_obstacles, [xmin, ymin], [xmax, ymax], allowed, r)
 
     for _ in range(1000):
         t = rng.uniform([xmin + r, ymin + r], [xmax - r, ymax - r])
         obstacles_ok = all(np.linalg.norm(t - c) - rho >= r + 0.2 for c, rho in circles)
-        start_ok = np.linalg.norm(t - np.array(start[:2])) >= R_D + 1
-        if obstacles_ok and start_ok:
+        starts_ok = all(np.linalg.norm(t - np.array(start[:2])) >= R_D + 1 for start in starts)
+        if obstacles_ok and starts_ok:
             break
     else:
         raise RuntimeError("could not place the target, use fewer obstacles")
     target = (round(float(t[0]), 3), round(float(t[1]), 3))
+    return obstacles, room, target
+
+
+def stage4(seed=0, n_obstacles=6, r=R):
+    start = (1, 1, 0)
+    obstacles, room, target = search_room(seed, [start], n_obstacles, r)
     return {"name": f"stage4_seed{seed}", "obstacles": obstacles, "start": start, "goal": target,
             "room": room, "target": target, "detect_radius": R_D}
 
@@ -86,7 +91,17 @@ def stage5():
             "goals": [(8, 0), (4, 4)]}
 
 
-STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3, "stage4": stage4, "stage5": stage5}
+CORNERS = [(1, 1, np.pi / 4), (9, 1, 3 * np.pi / 4), (9, 9, -3 * np.pi / 4), (1, 9, -np.pi / 4)]
+
+
+def stage6(seed=0, n_cars=4, n_obstacles=6, r=R):
+    obstacles, room, target = search_room(seed, CORNERS, n_obstacles, r)
+    return {"name": f"stage6_seed{seed}", "obstacles": obstacles, "starts": CORNERS[:n_cars], "goals": [target],
+            "room": room, "target": target, "detect_radius": R_D}
+
+
+STAGES = {"stage1": stage1, "stage2": stage2, "stage3": stage3, "stage4": stage4, "stage5": stage5,
+          "stage6": stage6}
 
 
 # ---- clearance checks ----
