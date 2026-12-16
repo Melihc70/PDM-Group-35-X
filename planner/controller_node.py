@@ -114,7 +114,13 @@ class ControllerNode(Node):
             return " / ".join("-" if value is None else f"{value:.2f}" for value in values)
 
         def distance_line(label, d, limit):
-            return f'{label}: {d:.4f} m ({"OK" if d >= limit else f"COLLISION RISK, < {limit} m"})\n'
+            if d >= limit:
+                verdict = "OK"
+            elif d >= limit - 0.02:
+                verdict = "GRAZE: less than 2 cm inside the soft constraint"
+            else:
+                verdict = f"COLLISION RISK, < {limit} m"
+            return f'{label}: {d:.4f} m ({verdict})\n'
 
         text = f'\n===== RUN RESULT =====\nresult: {result}\ntime: {t:.2f} s\n'
         if fleet.search_mode:
@@ -145,7 +151,11 @@ class ControllerNode(Node):
 
 def main():
     rclpy.init()
-    rclpy.spin(ControllerNode())
+    node = ControllerNode()
+    while rclpy.ok() and not node.done:
+        rclpy.spin_once(node)
+    node.destroy_node()
+    rclpy.shutdown()
 
 
 if __name__ == '__main__':
