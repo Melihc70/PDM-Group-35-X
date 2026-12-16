@@ -12,6 +12,10 @@ LOOKAHEAD = 1.0
 REACH = 1.0
 TURN_COST = 2.0
 T_MAX = 120.0
+STALL_TICKS = 20
+STALL_DISTANCE = 0.05
+BACKUP_TICKS = 10
+BACKUP_DISTANCE = 1.0
 NEIGHBOURS = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
 
@@ -157,6 +161,17 @@ def follow_point(path_xy, p, lookahead):
     return path_xy[closest]
 
 
+def stalled(positions):
+    if len(positions) < STALL_TICKS:
+        return False
+    recent = np.array(positions[-STALL_TICKS:])
+    return np.max(np.linalg.norm(recent - recent[-1], axis=1)) < STALL_DISTANCE
+
+
+def backup_point(x):
+    return x[:2] - BACKUP_DISTANCE * np.array([np.cos(x[2]), np.sin(x[2])])
+
+
 def direction_changes(vs):
     vs = np.array(vs)
     signs = np.sign(vs[np.abs(vs) > 5e-4])
@@ -185,6 +200,9 @@ def search_with_mpc(scenario, lookahead=LOOKAHEAD, reach=REACH, t_max=T_MAX):
     closest_obstacle = min(point_polygon_distance(x[:2], obstacle) for obstacle in obstacles)
     closest_wall = wall_distance(x[:2], room)
     vs, solve_times, states = [], [], [x.copy()]
+    recent = []
+    backup_left = 0
+    backups = 0
 
     t = 0
     while t < int(round(t_max / DT)):
@@ -192,13 +210,22 @@ def search_with_mpc(scenario, lookahead=LOOKAHEAD, reach=REACH, t_max=T_MAX):
         if np.linalg.norm(p - target) <= R_D:
             found = True
             break
-        if path is None or np.linalg.norm(p - path[-1]) <= reach:
-            cells = choose_route(free, explored, X, Y, x, scenario, reach)
-            if cells is None:
-                break
-            path = np.array([(X[cell], Y[cell]) for cell in cells])
-            legs += 1
-        goal = follow_point(path, p, lookahead)
+        recent.append(p.copy())
+        if backup_left == 0 and stalled(recent):
+            backup_left = BACKUP_TICKS
+            backups += 1
+            recent = []
+        if backup_left > 0:
+            goal = backup_point(x)
+            backup_left -= 1
+        else:
+            if path is None or np.linalg.norm(p - path[-1]) <= reach:
+                cells = choose_route(free, explored, X, Y, x, scenario, reach)
+                if cells is None:
+                    break
+                path = np.array([(X[cell], Y[cell]) for cell in cells])
+                legs += 1
+            goal = follow_point(path, p, lookahead)
         if x_bar is None:
             x_bar, u_bar = initial_guess(x)
             x_bar, u_bar = refine_guess(x, goal, x_bar, u_bar, obstacles, room=room, v_prev=v_prev)
@@ -221,7 +248,7 @@ def search_with_mpc(scenario, lookahead=LOOKAHEAD, reach=REACH, t_max=T_MAX):
         t += 1
 
     return (found, t * DT, length, legs, closest_obstacle, closest_wall, direction_changes(vs),
-            np.mean(solve_times), np.max(solve_times), np.array(states))
+            np.mean(solve_times), np.max(solve_times), backups, np.array(states))
 
 
 def print_start_of_seed0():
@@ -287,20 +314,20 @@ def plot_search(scenario, X, Y, free, start_frontier, positions, filename, title
 def print_mpc_table():
     print("\nMPC follows the frontier path")
     print("seed  found  time [s]  length [m]  legs  dir. changes  closest obstacle [m]  closest wall [m]"
-          "  solve mean / max [ms]")
+          "  solve mean / max [ms]  backups")
     times = []
     all_solve_means = []
     all_solve_maxes = []
     states_of_seed = {}
     for seed in range(10):
         (found, duration, length, legs, closest_obstacle, closest_wall, changes,
-         solve_mean, solve_max, states) = search_with_mpc(STAGES["stage4"](seed))
+         solve_mean, solve_max, backups, states) = search_with_mpc(STAGES["stage4"](seed))
         states_of_seed[seed] = states
         times.append(duration)
         all_solve_means.append(solve_mean)
         all_solve_maxes.append(solve_max)
         print(f"{seed:4d}  {str(found):5s}  {duration:8.1f}  {length:10.1f}  {legs:4d}  {changes:12d}"
-              f"  {closest_obstacle:19.3f}  {closest_wall:16.3f}  {1000 * solve_mean:9.1f} / {1000 * solve_max:5.1f}")
+              f"  {closest_obstacle:19.3f}  {closest_wall:16.3f}  {1000 * solve_mean:9.1f} / {1000 * solve_max:5.1f}  {backups:7d}")
     print(f"mean time: {np.mean(times):.1f} s, solve mean {1000 * np.mean(all_solve_means):.1f} ms, "
           f"max {1000 * np.max(all_solve_maxes):.1f} ms")
     return states_of_seed[0]

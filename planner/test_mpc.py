@@ -14,6 +14,7 @@ import matplotlib.pyplot as plt
 from model import step, DT
 from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import STAGES, R, GOAL_TOL, point_polygon_distance
+from search import stalled, backup_point, BACKUP_TICKS
 
 T_MAX = 30.0            # time limit [s]
 SOLVE_DELAY = (0.055, 0.105)   # Test 3: simulated solve time, uniform in 80 +/- 25 ms [s]
@@ -30,16 +31,26 @@ def run(start, goal, obstacles, solve_delay=False, compensate=False):
     expected_solve = DT / 2                      # expected solve time before the first solve
     x_bar, u_bar = None, None
     states, plans, solve_times, vs = [x.copy()], [], [], []
+    recent = []
+    backup_left = 0
 
     for t in range(int(T_MAX / DT)):
+        recent.append(x[:2].copy())
+        if backup_left == 0 and stalled(recent):
+            backup_left = BACKUP_TICKS
+            recent = []
+        mpc_goal = goal
+        if backup_left > 0:
+            mpc_goal = backup_point(x)
+            backup_left -= 1
         x_plan = x
         if compensate:                           # where will the car be when the new command takes effect?
             x_plan = step(x, u_sent, dt=min(expected_solve, DT))
         if x_bar is None:
             x_bar, u_bar = initial_guess(x_plan)
-            x_bar, u_bar = refine_guess(x_plan, goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])   # before the car moves
+            x_bar, u_bar = refine_guess(x_plan, mpc_goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])   # before the car moves
         t0 = time.perf_counter()
-        u_opt, x_opt = solve_mpc(x_plan, goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])
+        u_opt, x_opt = solve_mpc(x_plan, mpc_goal, x_bar, u_bar, obstacles, v_prev=u_sent[0])
         solve_times.append(time.perf_counter() - t0)
         if u_opt is None:
             print(f"  step {t}: MPC failed, stop")
@@ -116,4 +127,5 @@ if __name__ == "__main__":
                  solve_delay=True, compensate=True)
     run_scenario("stage2 (info only)", STAGES["stage2"]())
     run_scenario("stage3 seed 0 (info only)", STAGES["stage3"](0))
+    run_scenario("stage3 seed 7 (info only)", STAGES["stage3"](7))
     plt.show()

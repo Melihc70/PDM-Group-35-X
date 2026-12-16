@@ -3,10 +3,10 @@
 Every DT seconds:  read the car state from /car/odom  ->  MPC decides (v, delta)
                    ->  send (v, omega) on /car/cmd_vel
 The room (start, goal, obstacles) comes from scenarios.py, the same file the Gazebo world is generated from.
-Stages 1-3 (goal mode): drive to the fixed goal; the run ends REACHED, STALLED or TIMEOUT.
+Stages 1-3 (goal mode): drive to the fixed goal; the run ends REACHED or TIMEOUT.
 Stage 4 (search mode): the target is hidden; the node runs the same frontier search as search_with_mpc in search.py
-(grid, BFS legs to the nearest frontier, follow_point, room walls in the MPC); the run ends FOUND, NO FRONTIER,
-STALLED or TIMEOUT.
+(grid, BFS legs to the nearest frontier, follow_point, room walls in the MPC); the run ends FOUND, NO FRONTIER
+or TIMEOUT.
 ROS parameters: scenario (default "stage1"), seed (default 0, only used for stage3 / stage4),
                 compensate_delay (default true, see predict_state).
 Metrics: completion time, uptime, computation time, closest distance to an obstacle,
@@ -26,19 +26,14 @@ from model import step, L, DT
 from mpc import initial_guess, refine_guess, solve_mpc, shift
 from scenarios import STAGES, R, R_D, GOAL_TOL, point_polygon_distance
 from search import (make_grid, mark_explored, frontier, choose_route, follow_point,
-                    wall_distance, plot_search, LOOKAHEAD, REACH, T_MAX)
+                    wall_distance, plot_search, LOOKAHEAD, REACH, T_MAX,
+                    stalled, backup_point, STALL_TICKS, BACKUP_TICKS)
 
 matplotlib.use("Agg")
 
 # Uptime: a step is "uptime" if the car's detection disc (radius R_D) covers at least one new grid cell.
 # Placeholder metric until the team decides the explored-space grid.
 CELL = 0.5             # grid resolution [m]
-
-# Stall detection: the one-side obstacle method can get stuck next to a box corner (plan: stand still now,
-# drive next step, forever); experiments must count that as a failure instead of hanging.
-STALL_TIME = 2.0       # look back this long ... [s]
-STALL_DIST = 0.05      # ... if P stayed this close to where it is now, the run is STALLED [m]
-STALL_TICKS = round(STALL_TIME / DT)    # = 20 control steps
 
 
 class Controller(Node):
@@ -93,6 +88,8 @@ class Controller(Node):
         self.skipped = 0             # timer ticks skipped because no new state had arrived
         self.recent = []             # positions P of the last STALL_TICKS logged ticks (stall detection)
         self.positions = []
+        self.backup_left = 0
+        self.backups = 0
         self.wall_min = math.inf
         self.done = False
 
@@ -149,12 +146,6 @@ class Controller(Node):
         self.csv.flush()                                 # keep the file complete even after Ctrl+C
         self.recent = (self.recent + [x0[:2].copy()])[-STALL_TICKS:]
 
-    def stalled(self, x0):
-        """True if P stayed within STALL_DIST of its current position during the last STALL_TICKS ticks."""
-        if len(self.recent) < STALL_TICKS:
-            return False                                 # not enough history yet
-        return max(np.linalg.norm(p - x0[:2]) for p in self.recent) < STALL_DIST
-
     def update_uptime(self, x, y):
         r = int(R_D / CELL)
         ix, iy = int(x // CELL), int(y // CELL)
@@ -166,7 +157,7 @@ class Controller(Node):
             self.visited |= new
 
     def report(self, result):
-        """result: 'REACHED' / 'FOUND', 'STALLED', 'TIMEOUT' or 'NO FRONTIER'."""
+        """result: 'REACHED' / 'FOUND', 'TIMEOUT' or 'NO FRONTIER'."""
         t_complete = self.now() - self.t_start
         uptime = self.uptime_steps * DT
         total, n = sum(self.solve_times), len(self.solve_times)
@@ -179,6 +170,7 @@ class Controller(Node):
             f'cumulative computation  : {total:6.3f} s over {n} solves (mean {1e3 * total / max(n, 1):.1f} ms)\n'
             f'closest distance to an obstacle: {self.d_min:.3f} m ({safe})\n'
             f'direction changes       : {self.direction_changes} (v changed sign {self.direction_changes} times)\n'
+            f'backups (stuck)         : {self.backups}\n'
             f'skipped ticks (no new state): {self.skipped}\n'
             f'state age               : mean {1e3 * np.mean(self.ages):.0f} ms, max {1e3 * np.max(self.ages):.0f} ms\n'
             f'solve time              : mean {1e3 * np.mean(self.solve_times):.0f} ms, '
@@ -244,10 +236,11 @@ class Controller(Node):
             self.finish(x0, 'REACHED')
             return
 
-        if self.stalled(x0):                             # not at B and has not moved for STALL_TIME
-            self.get_logger().warn(f'STALLED: P moved less than {STALL_DIST} m in the last {STALL_TIME} s, stopping')
-            self.finish(x0, 'STALLED')
-            return
+        if self.backup_left == 0 and stalled(self.recent + [x0[:2]]):
+            self.get_logger().warn('STUCK: backing up')
+            self.backup_left = BACKUP_TICKS
+            self.backups += 1
+            self.recent = []
 
         if self.now() - self.t_start > T_MAX:
             self.get_logger().warn(f'TIMEOUT: no result after {T_MAX:.0f} s, stopping')
@@ -255,7 +248,10 @@ class Controller(Node):
             return
 
         goal = self.goal
-        if self.search_mode:
+        if self.backup_left > 0:
+            goal = backup_point(x0)
+            self.backup_left -= 1
+        elif self.search_mode:
             goal = self.search_goal(x0)
             if goal is None:
                 self.get_logger().warn('NO FRONTIER: nothing reachable is left to explore, stopping')
