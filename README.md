@@ -4,7 +4,7 @@
 Ruben Gauthier-Lafaye: 6051138 <br>
 Melihcan Balasar: 5522889 <br>
 Twan Kok: 5341612 <br>
-Christiaan Peppelman: XXXXXXX
+Christiaan Peppelman: 5761239
 
 <h2>Description</h2>
 Repository for all code and miscellaneous files created for the MSc Robotics Planning &amp; Decision-making project by Group 35.
