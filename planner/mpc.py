@@ -16,6 +16,7 @@ TRUST_DELTA = np.deg2rad(5)
 LEAD = 0.20
 SLACK_WEIGHT = 1e4
 GUESS_STEER = np.deg2rad(3)
+GUESS_ROUNDS = 10
 
 V_LIN_MIN = 0.2
 
@@ -29,14 +30,19 @@ def initial_guess(x0):
     return x_bar, u_bar
 
 
-def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), r=R, iterations=10, room=None, v_prev=0.0, others=()):
-    for _ in range(iterations):
-        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, r, room, v_prev, others)
+def keep_moving(u):
+    u_bar = u.copy()
+    slow = np.abs(u_bar[0]) < V_LIN_MIN
+    u_bar[0, slow] = np.where(u_bar[0, slow] < 0, -V_LIN_MIN, V_LIN_MIN)
+    return u_bar
+
+
+def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), room=None, v_prev=0.0, others=()):
+    for _ in range(GUESS_ROUNDS):
+        u_opt, x_opt = solve_mpc(x0, goal, x_bar, u_bar, obstacles, room, v_prev, others)
         if u_opt is None:
             break
-        x_bar, u_bar = x_opt, u_opt.copy()
-        slow = np.abs(u_bar[0]) < V_LIN_MIN
-        u_bar[0, slow] = np.where(u_bar[0, slow] < 0, -V_LIN_MIN, V_LIN_MIN)
+        x_bar, u_bar = x_opt, keep_moving(u_opt)
     return x_bar, u_bar
 
 
@@ -45,10 +51,10 @@ def is_axis_aligned_rectangle(poly):
     return len(poly.vertices) == 4 and all(np.isclose(dx, 0) or np.isclose(dy, 0) for dx, dy in edges)
 
 
-def _one_side(x_bar, poly, r):
+def _one_side(x_bar, poly):
     V = poly.vertices
-    xmin, xmax = V[:, 0].min() - r, V[:, 0].max() + r
-    ymin, ymax = V[:, 1].min() - r, V[:, 1].max() + r
+    xmin, xmax = V[:, 0].min() - R, V[:, 0].max() + R
+    ymin, ymax = V[:, 1].min() - R, V[:, 1].max() + R
 
     steps = [k for k in range(1, N + 1) if xmin - LEAD <= x_bar[0, k] <= xmax + LEAD]
     if not steps:
@@ -76,25 +82,25 @@ def _closest_point(p, poly):
     return q, (p - q) / d
 
 
-def _closest_point_lines(x0, x_bar, poly, r):
+def _closest_point_lines(x0, x_bar, poly):
     p_now = np.asarray(x0[:2], dtype=float)
     q0, n0 = _closest_point(p_now, poly)
     normals, bounds = np.zeros((N, 2)), np.zeros(N)
     for k in range(1, N + 1):
         q, n = _closest_point(x_bar[:2, k], poly)
-        if n @ (p_now - q) < r:
+        if n @ (p_now - q) < R:
             q, n = q0, n0
-        normals[k - 1], bounds[k - 1] = n, n @ q + r
+        normals[k - 1], bounds[k - 1] = n, n @ q + R
     return normals, bounds
 
 
-def _robot_lines(x_bar, other_plan, r):
+def _robot_lines(x_bar, other_plan):
     normals, bounds = np.zeros((N, 2)), np.zeros(N)
     for k in range(1, N + 1):
         q = other_plan[:, k]
         away = x_bar[:2, k] - q
         normal = away / max(np.linalg.norm(away), 1e-9)
-        normals[k - 1], bounds[k - 1] = normal, normal @ q + 2 * r
+        normals[k - 1], bounds[k - 1] = normal, normal @ q + 2 * R
     return normals, bounds
 
 
@@ -137,12 +143,12 @@ def _build(n_obstacles):
     return problem, x, u, par
 
 
-def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None, v_prev=0.0, others=()):
+def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), room=None, v_prev=0.0, others=()):
     walls = []
     if room is not None:
         xmin, xmax, ymin, ymax = room
-        walls = [((1.0, 0.0), xmin + r), ((-1.0, 0.0), -xmax + r),
-                 ((0.0, 1.0), ymin + r), ((0.0, -1.0), -ymax + r)]
+        walls = [((1.0, 0.0), xmin + R), ((-1.0, 0.0), -xmax + R),
+                 ((0.0, 1.0), ymin + R), ((0.0, -1.0), -ymax + R)]
     n_slots = len(obstacles) + len(walls) + len(others)
     if n_slots not in _PROBLEMS:
         _PROBLEMS[n_slots] = _build(n_slots)
@@ -158,19 +164,19 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None, v_prev=0.0, 
     for i, poly in enumerate(obstacles):
         if is_axis_aligned_rectangle(poly):
             normal, bound = np.zeros((N, 2)), np.full(N, -1000.0)
-            obs = _one_side(x_bar, poly, r)
+            obs = _one_side(x_bar, poly)
             if obs is not None:
                 sgn, b, steps = obs
                 for k in steps:
                     normal[k - 1], bound[k - 1] = (0.0, sgn), b
         else:
-            normal, bound = _closest_point_lines(x0, x_bar, poly, r)
+            normal, bound = _closest_point_lines(x0, x_bar, poly)
         par['normal'][i].value, par['bound'][i].value = normal, bound
     for i, (wall_normal, wall_bound) in enumerate(walls, start=len(obstacles)):
         par['normal'][i].value = np.tile(wall_normal, (N, 1))
         par['bound'][i].value = np.full(N, wall_bound)
     for i, other_plan in enumerate(others, start=len(obstacles) + len(walls)):
-        par['normal'][i].value, par['bound'][i].value = _robot_lines(x_bar, other_plan, r)
+        par['normal'][i].value, par['bound'][i].value = _robot_lines(x_bar, other_plan)
 
     problem.solve(solver=cp.CLARABEL)
     if problem.status != cp.OPTIMAL:
@@ -179,8 +185,6 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), r=R, room=None, v_prev=0.0, 
 
 
 def shift(x_opt, u_opt):
-    u_bar = np.hstack([u_opt[:, 1:], u_opt[:, -1:]])
-    slow = np.abs(u_bar[0]) < V_LIN_MIN
-    u_bar[0, slow] = np.where(u_bar[0, slow] < 0, -V_LIN_MIN, V_LIN_MIN)
+    u_bar = keep_moving(np.hstack([u_opt[:, 1:], u_opt[:, -1:]]))
     x_bar = np.hstack([x_opt[:, 1:], step(x_opt[:, -1], u_opt[:, -1])[:, None]])
     return x_bar, u_bar

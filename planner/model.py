@@ -7,7 +7,7 @@ DT = 0.1
 R_MIN = L / np.tan(DELTA_MAX)
 
 
-def f(x, u, L=L):
+def f(x, u):
     _, _, th = x
     v, d = u
     return np.array([v * np.cos(th),
@@ -15,11 +15,11 @@ def f(x, u, L=L):
                      v / L * np.tan(d)])
 
 
-def step(x, u, dt=DT, L=L):
-    return np.asarray(x, dtype=float) + dt * f(x, u, L)
+def step(x, u, dt=DT):
+    return np.asarray(x, dtype=float) + dt * f(x, u)
 
 
-def linearize(x_bar, u_bar, dt=DT, L=L):
+def linearize(x_bar, u_bar, dt=DT):
     th = x_bar[2]
     v, d = u_bar
     A = np.array([[1.0, 0.0, -v * np.sin(th) * dt],
@@ -28,7 +28,7 @@ def linearize(x_bar, u_bar, dt=DT, L=L):
     B = np.array([[np.cos(th) * dt, 0.0],
                   [np.sin(th) * dt, 0.0],
                   [np.tan(d) / L * dt, v * dt / (L * np.cos(d) ** 2)]])
-    c = step(x_bar, u_bar, dt, L) - A @ x_bar - B @ u_bar
+    c = step(x_bar, u_bar, dt) - A @ x_bar - B @ u_bar
     return A, B, c
 
 

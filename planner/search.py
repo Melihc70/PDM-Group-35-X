@@ -61,25 +61,28 @@ def path_to(cell, came_from):
     return path[::-1]
 
 
-def nearest_frontier_path(free, start_cell, F):
-    nx, ny = free.shape
+def reachable_cells(free, start_cell):
     came_from = {start_cell: None}
     queue = deque([start_cell])
     while queue:
         cell = queue.popleft()
-        if F[cell]:
-            return path_to(cell, came_from)
         for di, dj in NEIGHBOURS:
             neighbour = (cell[0] + di, cell[1] + dj)
-            inside = 0 <= neighbour[0] < nx and 0 <= neighbour[1] < ny
-            if inside and free[neighbour] and neighbour not in came_from:
+            if free[neighbour] and neighbour not in came_from:
                 came_from[neighbour] = cell
                 queue.append(neighbour)
+    return came_from
+
+
+def nearest_frontier_path(free, start_cell, F):
+    came_from = reachable_cells(free, start_cell)
+    for cell in came_from:
+        if F[cell]:
+            return path_to(cell, came_from)
     return None
 
 
 def best_frontier_path(free, start_cell, F, X, Y, p, heading, min_distance):
-    nx, ny = free.shape
     came_from = {start_cell: None}
     steps = {start_cell: 0}
     queue = deque([start_cell])
@@ -100,8 +103,7 @@ def best_frontier_path(free, start_cell, F, X, Y, p, heading, min_distance):
                     best_cell, best_score = cell, score
         for di, dj in NEIGHBOURS:
             neighbour = (cell[0] + di, cell[1] + dj)
-            inside = 0 <= neighbour[0] < nx and 0 <= neighbour[1] < ny
-            if inside and free[neighbour] and neighbour not in came_from:
+            if free[neighbour] and neighbour not in came_from:
                 came_from[neighbour] = cell
                 steps[neighbour] = steps[cell] + 1
                 queue.append(neighbour)
@@ -129,18 +131,7 @@ def choose_route(free, explored, X, Y, x, scenario, claimed=()):
 
 
 def random_route(free, X, Y, x, scenario, rng):
-    start_cell = cell_of(x[:2], scenario)
-    nx, ny = free.shape
-    came_from = {start_cell: None}
-    queue = deque([start_cell])
-    while queue:
-        cell = queue.popleft()
-        for di, dj in NEIGHBOURS:
-            neighbour = (cell[0] + di, cell[1] + dj)
-            inside = 0 <= neighbour[0] < nx and 0 <= neighbour[1] < ny
-            if inside and free[neighbour] and neighbour not in came_from:
-                came_from[neighbour] = cell
-                queue.append(neighbour)
+    came_from = reachable_cells(free, cell_of(x[:2], scenario))
     far_enough = [cell for cell in came_from
                   if np.hypot(X[cell] - x[0], Y[cell] - x[1]) >= REACH + 0.05]
     if not far_enough:
