@@ -4,6 +4,7 @@ import numpy as np
 from scenarios import R, R_D
 from obstacles import point_polygon_distance
 
+# ---- settings ----
 CELL = 0.1
 LOOKAHEAD = 1.0
 REACH = 1.0
@@ -51,7 +52,7 @@ def frontier(free, explored):
     return free & explored & next_to_unexplored
 
 
-# ---- breadth-first search to a frontier ----
+# ---- breadth-first search ----
 
 def path_to(cell, came_from):
     path = []

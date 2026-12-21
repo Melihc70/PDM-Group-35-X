@@ -4,6 +4,7 @@ from scenarios import R_D, GOAL_TOL
 from obstacles import point_polygon_distance
 from search import make_grid, mark_explored, choose_route, random_route, follow_point, REACH
 
+# ---- settings ----
 GOAL_T_MAX = 30.0
 SEARCH_T_MAX = 120.0
 MPC_OBSTACLES = 6
@@ -12,6 +13,8 @@ STALL_DISTANCE = 0.05
 BACKUP_TICKS = 10
 BACKUP_DISTANCE = 1.0
 
+
+# ---- small helpers ----
 
 def standing_plan(x):
     return np.tile(x[:, None], (1, N + 1))
@@ -27,6 +30,8 @@ def stalled(positions):
 def backup_point(x):
     return x[:2] - BACKUP_DISTANCE * np.array([np.cos(x[2]), np.sin(x[2])])
 
+
+# ---- all cars together ----
 
 class Fleet:
     def __init__(self, scenario, avoid=True, explore="frontier"):
@@ -56,6 +61,8 @@ class Fleet:
         self.backups = [0 for _ in self.cars]
         self.legs = [0 for _ in self.cars]
 
+    # ---- one control step ----
+
     def update(self, t, xs, x_plans):
         result = self.check_done(t, xs)
         if result is not None:
@@ -67,6 +74,8 @@ class Fleet:
             self.first_guess(x_plans, goals)
         self.solve_all(xs, x_plans, goals)
         return None
+
+    # ---- 1. is the run over? ----
 
     def check_done(self, t, xs):
         if self.search_mode:
@@ -84,6 +93,8 @@ class Fleet:
         if t >= self.t_max:
             return "TIMEOUT"
         return None
+
+    # ---- 2. where should each car drive to? ----
 
     def car_goal(self, i, x):
         if not self.search_mode and self.arrival[i] is not None:
@@ -109,6 +120,8 @@ class Fleet:
                 return None
             self.legs[i] += 1
         return follow_point(self.routes[i], p)
+
+    # ---- 3. each car solves its own MPC ----
 
     def nearest_obstacles(self, x):
         if len(self.obstacles) <= MPC_OBSTACLES:

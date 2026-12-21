@@ -1,11 +1,14 @@
 import numpy as np
 
+# ---- car parameters ----
 L = 0.3
 V_MAX = 1.0
 DELTA_MAX = np.deg2rad(30)
 DT = 0.1
 R_MIN = L / np.tan(DELTA_MAX)
 
+
+# ---- bicycle model ----
 
 def f(x, u):
     _, _, th = x
@@ -19,6 +22,8 @@ def step(x, u, dt=DT):
     return np.asarray(x, dtype=float) + dt * f(x, u)
 
 
+# ---- linear approximation for the MPC ----
+
 def linearize(x_bar, u_bar, dt=DT):
     th = x_bar[2]
     v, d = u_bar
@@ -31,6 +36,8 @@ def linearize(x_bar, u_bar, dt=DT):
     c = step(x_bar, u_bar, dt) - A @ x_bar - B @ u_bar
     return A, B, c
 
+
+# ---- self-test: drive a circle, check the linearisation ----
 
 if __name__ == "__main__":
     import os

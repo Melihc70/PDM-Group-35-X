@@ -1,6 +1,7 @@
 import numpy as np
 from obstacles import Polygon, rectangle, point_polygon_distance, polygon_distance, wall_distance
 
+# ---- shared numbers ----
 R = 0.40
 R_D = 1.5
 GOAL_TOL = 0.2

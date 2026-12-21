@@ -1,6 +1,8 @@
 import numpy as np
 
 
+# ---- convex polygons ----
+
 class Polygon:
     def __init__(self, vertices):
         V = np.asarray(vertices, dtype=float)
@@ -29,6 +31,8 @@ def polygons_intersect(A, B):
             return False
     return True
 
+
+# ---- distances ----
 
 def point_segment_distance(p, a, b):
     t = np.clip(np.dot(p - a, b - a) / np.dot(b - a, b - a), 0, 1)

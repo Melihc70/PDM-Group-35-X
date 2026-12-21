@@ -3,6 +3,7 @@ import cvxpy as cp
 from model import step, linearize, V_MAX, DELTA_MAX, DT
 from scenarios import R
 
+# ---- settings ----
 N = 20
 
 Q = np.diag([1.0, 1.0])
@@ -20,6 +21,8 @@ GUESS_ROUNDS = 10
 
 V_LIN_MIN = 0.2
 
+
+# ---- the guess: starting plan ----
 
 def initial_guess(x0):
     u_bar = np.tile([[V_MAX], [GUESS_STEER]], (1, N))
@@ -45,6 +48,8 @@ def refine_guess(x0, goal, x_bar, u_bar, obstacles=(), room=None, v_prev=0.0, ot
         x_bar, u_bar = x_opt, keep_moving(u_opt)
     return x_bar, u_bar
 
+
+# ---- lines around obstacles and other cars ----
 
 def is_axis_aligned_rectangle(poly):
     edges = np.roll(poly.vertices, -1, axis=0) - poly.vertices
@@ -104,6 +109,8 @@ def _robot_lines(x_bar, other_plan):
     return normals, bounds
 
 
+# ---- the optimisation problem, built once ----
+
 _PROBLEMS = {}
 
 
@@ -142,6 +149,8 @@ def _build(n_obstacles):
     assert problem.is_dpp(), "MPC problem is not DPP: CVXPY would recompile it every step (slow)"
     return problem, x, u, par
 
+
+# ---- fill in the numbers and solve ----
 
 def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), room=None, v_prev=0.0, others=()):
     walls = []
@@ -183,6 +192,8 @@ def solve_mpc(x0, goal, x_bar, u_bar, obstacles=(), room=None, v_prev=0.0, other
         return None, None
     return u.value, x.value
 
+
+# ---- the guess for the next tick ----
 
 def shift(x_opt, u_opt):
     u_bar = keep_moving(np.hstack([u_opt[:, 1:], u_opt[:, -1:]]))

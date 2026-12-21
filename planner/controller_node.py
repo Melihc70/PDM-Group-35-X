@@ -55,6 +55,8 @@ class ControllerNode(Node):
         self.csv = open(os.path.join(folder, f"{self.run_name}_gazebo.csv"), 'w')
         self.csv.write('t,car,x,y,theta,v,delta\n')
 
+    # ---- messages in and out ----
+
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
@@ -77,6 +79,8 @@ class ControllerNode(Node):
         expected_tick = self.tick_times[-1] if self.tick_times else DT / 2
         delay = float(np.clip(self.now() - self.stamps[i] + expected_tick, 0.0, DT))
         return step(x, self.sent[i], dt=delay)
+
+    # ---- one control step, every 0.1 s ----
 
     def on_timer(self):
         if self.done or any(state is None for state in self.states):
@@ -106,6 +110,8 @@ class ControllerNode(Node):
         self.csv.flush()
         if result is not None:
             self.finish(t, result)
+
+    # ---- end of the run: report and plot ----
 
     def finish(self, t, result):
         self.done = True
@@ -151,6 +157,8 @@ class ControllerNode(Node):
         plot_run(self.scenario, paths, f"~/pdm_runs/{self.run_name}_gazebo.png",
                  f"{self.run_name} in Gazebo: {result}", explored_map)
 
+
+# ---- start the node ----
 
 def main():
     rclpy.init()
